@@ -1,14 +1,16 @@
-"""No host scans, removals, or service/OS operations: real loader + inert scheduled routes."""
+"""Real loader and inert scheduled routes; no host scans or non-fixture mutations."""
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
-from sys_optimizer import cleanup_policy as cp, core, perf_plus as pp, storage
+from sys_optimizer import cleanup_policy as cp, core, duplicate_evidence, perf_plus as pp, storage
 import test_integration_wiring as wiring
 
 
@@ -113,6 +115,97 @@ class CleanupOptOut(unittest.TestCase):
                 result=pp.dup_clean_cycle(now=1800000000,cfg=self.load(),state_path=str(state),scan_fn=scan)
             self.assertEqual(expected,scan.call_count)
             if expected:self.assertTrue(result["report_only"]);self.assertEqual((0,0),(result["staged_bytes"],result["freed_bytes"]))
+
+    def test_report_keeps_a_real_exact_plan_inert_but_fixture_apply_stages_it(self):
+        home = self.root / "generated-home"
+        extra = home / "Downloads" / "extra.bin"
+        keeper = home / "Documents" / "keeper.bin"
+        trash = home / ".Trash"
+        undo = home / ".local" / "share" / "sys-optimizer" / "dev-cache-undo"
+        now = int(time.time()) - 1
+        payload = b"byte-identical generated duplicate fixture"
+        for path in (extra, keeper):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(payload)
+            os.utime(path, (now - 86400,) * 2)
+        extra_stat = extra.stat()
+        keeper_stat = keeper.stat()
+        self.assertNotEqual(extra_stat.st_ino, keeper_stat.st_ino)
+
+        def cycle(mode, state):
+            # Isolated states ensure report cadence cannot mask the apply control.
+            state.write_text('{"dup_crosscheck_v1": 1}', encoding="utf-8")
+            self.base.write_text(f"AUTO_CLEAN=1\nPERF_PLUS_DUP_CLEAN={mode}\n", encoding="utf-8")
+            return pp.dup_clean_cycle(now=now, cfg=self.load(), home=str(home),
+                state_path=str(state), trash_dir=str(trash), undo_dir=str(undo))
+
+        with (mock.patch.object(core, "destructive_blocked_reason", return_value=None),
+              mock.patch.object(subprocess, "run", side_effect=AssertionError("no native probes")),
+              mock.patch.object(subprocess, "Popen", side_effect=AssertionError("no external process"))):
+            with (mock.patch.object(pp, "_stage_exact_candidates",
+                                    side_effect=AssertionError("report mode attempted to stage")) as no_stage,
+                  mock.patch.object(pp, "_file_open_by_process",
+                                    side_effect=AssertionError("report mode checked a file for action")) as no_probe):
+                report = cycle("report", self.root / "report-state")
+            no_stage.assert_not_called()
+            no_probe.assert_not_called()
+            self.assertEqual(report["cleanup_policy"]["mode"], "report")
+            self.assertIs(report["report_only"], True)
+            self.assertIs(report["first_run_report_only"], False)
+            self.assertEqual(report["exact_groups"], 1)
+            self.assertEqual([(row["path"], row["keep_path"]) for row in report["exact_remove"]],
+                             [(str(extra), str(keeper))])
+            self.assertEqual(report["actions"], [f"dup_plan:exact:1files:{len(payload)}bytes"])
+            self.assertEqual((report["staged_bytes"], report["freed_bytes"]), (0, 0))
+            self.assertFalse(trash.exists())
+            self.assertFalse(undo.exists())
+            self.assertEqual((extra.read_bytes(), keeper.read_bytes()), (payload, payload))
+            planned = duplicate_evidence.from_scheduled_cycle(report, now)
+            self.assertEqual((planned["outcome"], planned["reason"], planned["planned_files"]),
+                             ("planned", "report_only", 1))
+            self.assertEqual(planned["committed_files"], 0)
+            self.assertIsNone(planned["undo_batch"])
+
+            # Closed evidence is injected for this generated file only; no process scan.
+            def observe_fixture(path):
+                self.assertEqual(path, str(extra))
+                return False
+
+            exclusive_rename = pp._rename_dup_restore_exclusive
+            def rename_fixture(source, destination, **kwargs):
+                self.assertEqual(source, str(extra))
+                self.assertEqual(Path(destination).parent.parent, trash)
+                return exclusive_rename(source, destination, **kwargs)
+
+            with (mock.patch.object(pp, "_file_open_by_process", side_effect=observe_fixture) as closed_fixture,
+                  mock.patch.object(pp, "_stage_exact_candidates", wraps=pp._stage_exact_candidates) as stage,
+                  mock.patch.object(pp, "_rename_dup_restore_exclusive",
+                                    side_effect=rename_fixture) as rename):
+                applied = cycle("1", self.root / "apply-state")
+            stage.assert_called_once()
+            closed_fixture.assert_called_once_with(str(extra))
+            rename.assert_called_once()
+
+        self.assertEqual(applied["cleanup_policy"]["mode"], "apply")
+        self.assertIs(applied["report_only"], False)
+        self.assertEqual(applied["exact_remove"], report["exact_remove"])
+        self.assertTrue(applied["journal_complete"])
+        self.assertEqual(len(applied["moved"]), 1)
+        moved, = applied["moved"]
+        staged = Path(moved["to"])
+        self.assertEqual(staged.parent.parent, trash)
+        self.assertEqual(rename.call_args.args, (str(extra), str(staged)))
+        self.assertFalse(extra.exists())
+        self.assertEqual(staged.read_bytes(), payload)
+        self.assertEqual((staged.stat().st_dev, staged.stat().st_ino), (extra_stat.st_dev, extra_stat.st_ino))
+        self.assertEqual((keeper.stat().st_ino, keeper.read_bytes()), (keeper_stat.st_ino, payload))
+        manifest = Path(applied["undo_manifest"])
+        self.assertEqual(manifest.parent, undo)
+        self.assertEqual(json.loads(manifest.read_text(encoding="utf-8"))["moved"], [moved])
+        self.assertEqual((applied["committed_staged_bytes"], applied["freed_bytes"]), (len(payload), 0))
+        receipt = duplicate_evidence.from_scheduled_cycle(applied, now)
+        self.assertEqual((receipt["outcome"], receipt["committed_files"]), ("staged", 1))
+        self.assertIsNone(receipt["capacity_gained_bytes"])
 
     def test_direct_storage_helpers_block_before_enumeration_no_fake_bytes(self):
         self.base.write_text("AUTO_CLEAN=0")

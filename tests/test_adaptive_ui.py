@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
@@ -435,8 +436,10 @@ class OrbitUiServerAdaptiveTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "intelligence_state.json"),
                       "w") as fh:
-                json.dump({"security_alerts": [
-                    {"title": "t", "status": "open"}]}, fh)
+                json.dump({"security_alerts": [{"title": "t", "status": "open"}],
+                           "undo_manifests": [{"epoch": 1, "moved": [
+                               {"from": "/stale-original", "to": "/stale-destination",
+                                "size_bytes": 123}]}]}, fh)
             undo_dir = os.path.join(d, "dev-cache-undo")
             os.makedirs(undo_dir)
             trash = os.path.join(d, "trashed-file")
@@ -453,6 +456,30 @@ class OrbitUiServerAdaptiveTest(unittest.TestCase):
             self.assertEqual(section["undo_center"]["restorable_items"],
                              1)
             self.assertEqual(section["workload"]["workload"], "dev")
+
+            def build():
+                return orbit_server.build_adaptive_section(
+                    _snapshot(), _history(), state_dir=d,
+                    config_path=os.path.join(d, "missing.conf"))
+
+            for err in (PermissionError("private fixture"), FileNotFoundError("private fixture")):
+                with self.subTest(err=err), patch.object(orbit_server.os, "listdir", side_effect=err):
+                    self.assertEqual(orbit_server.load_undo_manifests(undo_dir), [])
+                    unavailable = build()
+                    view = unavailable["undo_center"]
+                    self.assertEqual(unavailable["security_alerts"]["open_count"], 1)
+                    self.assertEqual(view["kind"], "unavailable")
+                    self.assertIsNone(view["total_items"])
+                    self.assertIsNone(view["total_bytes"])
+                    self.assertIsNone(view.get("restorable_items"))
+                    self.assertEqual(view["manifests"], [])
+                    self.assertEqual(view["reason"], "undo manifest directory could not be listed")
+
+            with patch.object(orbit_server.os, "listdir", return_value=[]):
+                self.assertEqual(orbit_server.load_undo_manifests(undo_dir), [])
+                empty = build()["undo_center"]
+                self.assertEqual((empty["kind"], empty["total_items"], empty["total_bytes"]),
+                                 ("observed", 0, 0))
 
     def test_index_html_adaptive_theme_no_fabrication(self):
         with open(os.path.join(REPO_ROOT, "src", "orbit_ui",

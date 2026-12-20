@@ -416,12 +416,12 @@ def read_json_file(path: str, max_bytes: int = 2 * 1024 * 1024) -> Optional[Dict
         return None
 
 
-def load_undo_manifests(undo_dir: str = UNDO_DIR, limit: int = 20) -> List[Dict[str, Any]]:
-    """Latest undo manifests actually on disk (bounded, read-only)."""
+def _read_undo_inventory(undo_dir: str, limit: int = 20) -> Optional[List[Dict[str, Any]]]:
+    """Return None if the directory was not observed; [] means a readable listing."""
     try:
         names = [n for n in os.listdir(undo_dir) if n.endswith(".json")]
     except OSError:
-        return []
+        return None
     paths = sorted((os.path.join(undo_dir, n) for n in names),
                    key=lambda p: os.path.getmtime(p)
                    if os.path.exists(p) else 0, reverse=True)
@@ -432,6 +432,11 @@ def load_undo_manifests(undo_dir: str = UNDO_DIR, limit: int = 20) -> List[Dict[
             data.setdefault("manifest_path", path)
             out.append(data)
     return out
+
+
+def load_undo_manifests(undo_dir: str = UNDO_DIR, limit: int = 20) -> List[Dict[str, Any]]:
+    """Compatibility list view; availability is preserved in the live UI inventory."""
+    return _read_undo_inventory(undo_dir, limit) or []
 
 
 def read_config_file(path: str = CONFIG_FILE) -> Optional[Dict[str, str]]:
@@ -466,12 +471,18 @@ def build_adaptive_section(snapshot: Optional[Dict[str, Any]] = None,
         data = read_json_file(os.path.join(state_dir, name))
         if data:
             state.update(data)
-    undo = load_undo_manifests(os.path.join(state_dir, "dev-cache-undo"))
+    undo = _read_undo_inventory(os.path.join(state_dir, "dev-cache-undo"))
+    if undo is None:
+        # Explicitly unavailable now; do not fall back to stale saved inventory.
+        state.pop("undo_manifests", None)
     try:
-        return builder(snapshot or {}, history or {}, state=state,
+        view = builder(snapshot or {}, history or {}, state=state,
                        cfg=read_config_file(config_path),
                        undo_manifests=undo,
                        exists_fn=os.path.exists)
+        if undo is None and isinstance(view.get("undo_center"), dict):
+            view["undo_center"]["reason"] = "undo manifest directory could not be listed"
+        return view
     except Exception as exc:  # UI must stay up; label, don't fabricate
         return {"kind": "unavailable",
                 "reason": "adaptive builder failed: {}".format(exc)}
