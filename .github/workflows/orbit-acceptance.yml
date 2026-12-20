@@ -1,0 +1,262 @@
+name: ORBIT release-candidate acceptance (verification only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact 40-character SHA of the production-signed candidate
+        required: true
+        type: string
+      version:
+        description: Version bound to the signed payload (e.g. 2.5.5)
+        required: true
+        type: string
+
+# This workflow can only upload test logs. It cannot create a release, deploy,
+# tag, sign, install on a user Mac, or authorize distribution.
+permissions:
+  contents: read
+
+jobs:
+  batch_01:
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 1
+      last_round: 50
+
+  batch_02:
+    needs: batch_01
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 51
+      last_round: 100
+
+  batch_03:
+    needs: batch_02
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 101
+      last_round: 150
+
+  batch_04:
+    needs: batch_03
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 151
+      last_round: 200
+
+  batch_05:
+    needs: batch_04
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 201
+      last_round: 250
+
+  batch_06:
+    needs: batch_05
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 251
+      last_round: 300
+
+  batch_07:
+    needs: batch_06
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 301
+      last_round: 350
+
+  batch_08:
+    needs: batch_07
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 351
+      last_round: 400
+
+  batch_09:
+    needs: batch_08
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 401
+      last_round: 450
+
+  batch_10:
+    needs: batch_09
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 451
+      last_round: 500
+
+  batch_11:
+    needs: batch_10
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 501
+      last_round: 550
+
+  batch_12:
+    needs: batch_11
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 551
+      last_round: 600
+
+  batch_13:
+    needs: batch_12
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 601
+      last_round: 650
+
+  batch_14:
+    needs: batch_13
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 651
+      last_round: 700
+
+  batch_15:
+    needs: batch_14
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 701
+      last_round: 750
+
+  batch_16:
+    needs: batch_15
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 751
+      last_round: 800
+
+  batch_17:
+    needs: batch_16
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 801
+      last_round: 850
+
+  batch_18:
+    needs: batch_17
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 851
+      last_round: 900
+
+  batch_19:
+    needs: batch_18
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 901
+      last_round: 950
+
+  batch_20:
+    needs: batch_19
+    uses: ./.github/workflows/orbit-acceptance-batch.yml
+    with:
+      candidate_sha: ${{ inputs.candidate_sha }}
+      version: ${{ inputs.version }}
+      first_round: 951
+      last_round: 1000
+
+  evidence:
+    if: ${{ !cancelled() }}
+    needs: batch_20
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ORBIT_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      ORBIT_VERSION: ${{ inputs.version }}
+      ORBIT_GATE_SHA: ${{ github.workflow_sha }}
+      ORBIT_LAST_BATCH: ${{ needs.batch_20.result }}
+    steps:
+      - name: Fail closed on incomplete batches or reruns
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != 'refs/heads/main' || "$GITHUB_RUN_ATTEMPT" != '1' ||
+                "$ORBIT_LAST_BATCH" != 'success' ]]; then
+            echo 'Acceptance streak: 0/1000. A batch did not pass, or this is not a first attempt on main. Fix the failure and start a new dispatch at round 1.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Check out the exact workflow code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: gate
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Download every per-batch result and log
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: orbit-rounds-*-run-${{ github.run_id }}-attempt-1
+          path: ${{ runner.temp }}/orbit-evidence
+          merge-multiple: false
+
+      - name: Verify all 1000 consecutive round receipts
+        shell: bash
+        run: |
+          python gate/.github/verification/orbit_acceptance.py aggregate \
+            --evidence "$RUNNER_TEMP/orbit-evidence"
+
+      - name: Upload verification receipt only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: orbit-acceptance-receipt-${{ github.run_id }}
+          path: ${{ runner.temp }}/orbit-evidence/acceptance.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Record hosted verification outcome
+        shell: bash
+        run: |
+          echo "Hosted macOS verification: 1000/1000 consecutive rounds on $ORBIT_CANDIDATE_SHA. No skipped checks." >> "$GITHUB_STEP_SUMMARY"
+          echo 'No physical Mac or signed DMG verified; no release authorized or published.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Mark incomplete or missing evidence as a reset
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          echo 'Acceptance streak: 0/1000. Evidence is incomplete or invalid. Do not reuse earlier rounds.' >> "$GITHUB_STEP_SUMMARY"
