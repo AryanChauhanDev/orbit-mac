@@ -36,6 +36,20 @@ EOF
   esac
 done
 
+# Fresh channel uses a private, separate HOME and never manages login agents.
+NO_LAUNCHD=1
+/usr/bin/env python3 -I - "$HOME" <<'FRESH_HOME'
+import os, pwd, sys
+from pathlib import Path
+home = Path(sys.argv[1]).resolve(strict=True)
+real = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+if home in (real, Path("/")) or not home.is_dir() or home.stat().st_uid != os.getuid():
+    sys.exit("Fresh channel requires an isolated HOME. Use the authenticated fresh bootstrap.")
+for name in (".local", ".local/bin", ".local/lib", ".local/share", ".config", "Library", "Library/LaunchAgents"):
+    if (home / name).is_symlink():
+        sys.exit("Refusing linked install directory")
+FRESH_HOME
+
 # Safety: never operate on an empty or root HOME.
 if [[ -z "${HOME:-}" || "$HOME" == "/" ]]; then
   echo "ERROR: HOME is unset or '/' — refusing to uninstall." >&2

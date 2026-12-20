@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-line remote installer for ORBIT (signed release only):
-#   curl -fsSL https://raw.githubusercontent.com/AryanChauhan4547/orbit-mac/v2.5.5/scripts/quick-install.sh | bash
-# Always use a private, disposable checkout. A prior Git worktree, including
-# one left by an older installer, is not owned by this invocation.
+# Remote legacy tags belong to a different signing channel.
+case "${GIT_ALLOW_PROTOCOL:-}:${ORBIT_REPO_URL:-}" in
+  file:file://*) ;;
+  *) echo "Use the independently authenticated fresh installer." >&2; exit 2 ;;
+esac
 ORBIT_VERSION="${ORBIT_VERSION:-2.5.5}"
-REPO_URL="${ORBIT_REPO_URL:-https://github.com/AryanChauhan4547/orbit-mac.git}"
+REPO_URL="$ORBIT_REPO_URL"
 
 echo "=== ORBIT $ORBIT_VERSION One-Line Installer (signed release) ==="
 if ! command -v git >/dev/null 2>&1; then

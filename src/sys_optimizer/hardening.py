@@ -24,7 +24,7 @@ SAFE_MODE_FILE = os.path.join(SHARE_DIR, "safe_mode.json")
 # Release authenticity: Ed25519 public key (hex). Private key is held
 # outside the repo by the maintainer; see docs/RELEASE_SIGNING.md.
 RELEASE_PUBLIC_KEY_HEX = (
-    "e0376b57d6169cd4afa5b3afc089dea877c914875ec574f98e00443b913e1c6a"
+    "1c508d66bf8b5011a5cd90e6b7553f67e0ba142311d27adf544af5283c88577b"
 )
 
 

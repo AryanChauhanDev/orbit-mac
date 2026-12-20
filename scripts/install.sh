@@ -20,8 +20,6 @@ ROLLBACK_DIR=""
 MANIFEST=""
 ARTIFACT=""
 ARTIFACT_MANIFEST=""
-ALLOW_UNSIGNED_DEV=0
-ALLOW_DOWNGRADE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -30,8 +28,8 @@ while [[ $# -gt 0 ]]; do
     --manifest) MANIFEST="${2:-}"; shift 2 ;;
     --artifact) ARTIFACT="${2:-}"; shift 2 ;;
     --artifact-manifest) ARTIFACT_MANIFEST="${2:-}"; shift 2 ;;
-    --allow-unsigned-dev) ALLOW_UNSIGNED_DEV=1; shift ;;
-    --allow-downgrade) ALLOW_DOWNGRADE=1; shift ;;
+    --allow-unsigned-dev) echo "Fresh installs require a signed payload." >&2; exit 2 ;;
+    --allow-downgrade) echo "Downgrades are disabled." >&2; exit 2 ;;
     --rollback)
       ROLLBACK=1; shift
       if [[ $# -gt 0 && "$1" != --* ]]; then ROLLBACK_DIR="$1"; shift; fi
@@ -48,12 +46,6 @@ Usage: ./scripts/install.sh [OPTIONS]
                      verified before anything is overwritten.
   --artifact FILE --artifact-manifest FILE
                      Also verify a DMG artifact against its signed manifest.
-  --allow-unsigned-dev
-                     Developer-only: install a local tree with no signed
-                     manifest. Never use for release installs.
-  --allow-downgrade  Permit installing an older version over a newer
-                     install (anti-downgrade/replay protection is on
-                     by default; --rollback is the supported path).
   --rollback [DIR]   Restore previous install from backup DIR
                      (default: ~/.local/share/sys-optimizer/backups/previous-install)
                      Verifies backup hashes first; never touches user
@@ -74,6 +66,20 @@ EOF
       ;;
   esac
 done
+
+# Fresh channel uses a private, separate HOME and never manages login agents.
+NO_LAUNCHD=1
+/usr/bin/env python3 -I - "$HOME" <<'FRESH_HOME'
+import os, pwd, sys
+from pathlib import Path
+home = Path(sys.argv[1]).resolve(strict=True)
+real = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+if home in (real, Path("/")) or not home.is_dir() or home.stat().st_uid != os.getuid():
+    sys.exit("Fresh channel requires an isolated HOME. Use the authenticated fresh bootstrap.")
+for name in (".local", ".local/bin", ".local/lib", ".local/share", ".config", "Library", "Library/LaunchAgents"):
+    if (home / name).is_symlink():
+        sys.exit("Refusing linked install directory")
+FRESH_HOME
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -194,14 +200,14 @@ restore_snapshot() {
 # the payload being installed. Fail-closed: any signature/hash
 # mismatch aborts before backup/overwrite, with no partial install.
 verify_signed() {  # $@ = verify-release.py arguments
-  "$PY_BIN" - "$@" <<'ORBIT_VERIFY_PY'
+  "$PY_BIN" -I - "$@" <<'ORBIT_VERIFY_PY'
 import argparse
 import hashlib
 import json
 import os
 import sys
 
-RELEASE_PUBLIC_KEY_HEX = "e0376b57d6169cd4afa5b3afc089dea877c914875ec574f98e00443b913e1c6a"
+RELEASE_PUBLIC_KEY_HEX = "1c508d66bf8b5011a5cd90e6b7553f67e0ba142311d27adf544af5283c88577b"
 
 # Pure-Python Ed25519 verification (RFC 8032), verify-only.
 _Q = 2 ** 255 - 19
@@ -351,6 +357,24 @@ def main():
             print("VERIFY FAILED: payload file-list digest mismatch",
                   file=sys.stderr)
             return 1
+        from pathlib import Path
+        root = Path(args.payload_root)
+        actual = set()
+        for folder in ("src", "bin", "scripts", "launchd", "config"):
+            base = root / folder
+            if base.is_symlink() or not base.is_dir():
+                return 1
+            for path in base.rglob("*"):
+                if path.is_symlink():
+                    return 1
+                if path.is_dir():
+                    continue
+                if not path.is_file():
+                    return 1
+                actual.add(path.relative_to(root).as_posix())
+        if manifest.get("artifact") != "payload" or actual - {"scripts/build-release.sh"} != set(files):
+            print("VERIFY FAILED: unexpected fresh payload inventory", file=sys.stderr)
+            return 1
         for rel, expected in sorted(files.items()):
             path = os.path.join(args.payload_root, rel)
             if os.path.islink(path) or not os.path.isfile(path):
@@ -449,22 +473,19 @@ if [[ -n "$MANIFEST" ]]; then
     echo "ERROR: payload signature/SHA-256 verification failed; nothing installed." >&2
     exit 1
   }
-elif [[ "$ALLOW_UNSIGNED_DEV" -eq 1 ]]; then
-  echo "WARNING: --allow-unsigned-dev: installing UNVERIFIED local tree." >&2
 else
   echo "ERROR: no signed manifest found (orbit-manifest.json). Refusing unverified install." >&2
-  echo "Release installs include a signed manifest; developers may pass --allow-unsigned-dev for a local tree." >&2
   exit 1
 fi
 
 # Anti-downgrade / replay protection: refuse to install an older
 # signed release over a newer install (rollback stays available).
 INSTALLED_VERSION="$(cat "$OPT_SHARE/installed-version.txt" 2>/dev/null || echo "")"
-if [[ -n "$INSTALLED_VERSION" && "$ALLOW_DOWNGRADE" -eq 0 ]]; then
+if [[ -n "$INSTALLED_VERSION" ]]; then
   NEWEST="$(printf '%s\n%s\n' "$INSTALLED_VERSION" "$ORBIT_VERSION" | sort -V | tail -1)"
   if [[ "$NEWEST" == "$INSTALLED_VERSION" && "$INSTALLED_VERSION" != "$ORBIT_VERSION" ]]; then
     echo "ERROR: installed version $INSTALLED_VERSION is newer than $ORBIT_VERSION; refusing downgrade." >&2
-    echo "Use --rollback to restore the previous install, or --allow-downgrade if you really mean it." >&2
+    echo "Use --rollback to restore the previous install, in the isolated fresh home." >&2
     exit 1
   fi
 fi
