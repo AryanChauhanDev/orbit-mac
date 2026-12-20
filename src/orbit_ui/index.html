@@ -471,8 +471,8 @@ function renderAdaptive(s) {
   const dup = a.duplicates || {};
   sideHtml += kvRow("Duplicate groups", dup.groups != null ? `${esc(dup.groups)} ${kindTag(dup.kind)}` : `unavailable — ${esc(dup.reason || "no scan result")} ${kindTag("unavailable")}`);
   const undo = a.undo_center || {};
-  sideHtml += kvRow("Undo center", undo.total_items != null
-    ? `${esc(undo.total_items)} items • ${esc(fmtBytes(undo.total_bytes || 0))}${undo.restorable_items != null ? " • " + esc(undo.restorable_items) + " restorable" : ""} ${kindTag(undo.kind)}`
+  sideHtml += kvRow("Recorded undo inventory", undo.total_items != null
+    ? `${esc(undo.total_items)} items • ${esc(fmtBytes(undo.total_bytes || 0))}${undo.restorable_items != null ? " • " + esc(undo.restorable_items) + " destination paths present" : ""} • restore not verified ${kindTag(undo.kind)}`
     : `unavailable — ${esc(undo.reason || "no manifests")} ${kindTag("unavailable")}`);
   const acts = (a.action_explanations || {}).actions || [];
   if (acts.length) {
@@ -482,8 +482,14 @@ function renderAdaptive(s) {
   }
   const mods = (a.modules || {}).modules || [];
   sideHtml += `<div class="card-title" style="margin-top:6px;">Modules (read-only; change config to toggle)</div>`;
+  const moduleStateLabel = m => {
+    if (m.key !== "dup_clean") return m.state;
+    if (m.state === "eligible") return "evaluation allowed";
+    if (m.state === "on") return (m.kind === "estimated" ? "default on" : "configured on") + "; effective policy unverified";
+    return m.state;
+  };
   sideHtml += mods.map(m =>
-    `<div class="kv"><span>${esc(m.label)}<div class="sub">${esc(m.disabled_reason || "Read-only in UI")}</div></span><span class="mono">${esc(m.state)} ${kindTag(m.kind)} <button class="btn" type="button" disabled title="${esc(m.disabled_reason)}" aria-label="Toggle ${esc(m.label)} unavailable: ${esc(m.disabled_reason || "read-only")}">Toggle</button></span></div>`
+    `<div class="kv"><span>${esc(m.label)}<div class="sub">${esc(m.disabled_reason || "Read-only in UI")}</div></span><span class="mono">${esc(moduleStateLabel(m))} ${kindTag(m.kind)} <button class="btn" type="button" disabled title="${esc(m.disabled_reason)}" aria-label="Toggle ${esc(m.label)} unavailable: ${esc(m.disabled_reason || "read-only")}">Toggle</button></span></div>`
   ).join("");
   side.innerHTML = sideHtml;
 }

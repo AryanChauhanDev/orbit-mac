@@ -759,7 +759,8 @@ Command Center, Telemetry & Forensics (100% Read-Only unless --accept-baseline /
   sysopt --dry-run-optimize       Preview ORBIT 2.1 dev-cache, DNS self-heal & notifications (read-only)
   sysopt --daily-selftest         Run 8-point live working self-test (strictly read-only)
   sysopt --culprit                Top memory coalition by phys_footprint (read-only)
-  sysopt --dup-undo --batch ID    Preview one committed exact-copy batch; add --confirm to restore it
+  sysopt --dup-undo --batch ID    Preview a recorded exact-copy batch without moving files
+                                  --confirm requests restore, subject to fresh safety checks
   sysopt --dev-cache              Dev-cache dry-run manifest; --confirm = Trash+undo
   sysopt --watchdog               Alert once if Orbit log silent >15 min (stamp only)
   sysopt --perf-audit             Measured login/DNS/pmset/disk/heavy audit (read-only)
@@ -1947,7 +1948,8 @@ def _print_section_text(mode: str, snapshot: Dict[str, Any], extra: Dict[str, An
         io = pd["ioreg"]
         print("=== Battery Intelligence ===")
         print(f"Charge    : {snapshot['power']['battery_pct']}% ({snapshot['power']['battery_state']}) | Source: {snapshot['power']['source']}")
-        print(f"Health    : {pd['effective_health_pct']}% ({pd['health_status']}) | Cycles: {pd['cycle_count']}")
+        cycles = pd["cycle_count"]
+        print(f"Health    : {pd['effective_health_pct']}% ({pd['health_status']}) | Cycles: {cycles if cycles is not None else 'unavailable'}")
         print(f"Capacity  : Design={io.get('design_capacity_mah')} mAh, Nominal={io.get('nominal_capacity_mah')} mAh, RawMax={io.get('raw_max_capacity_mah')} mAh")
         print(f"Power     : {pd['power_watts']} W | Voltage={io.get('voltage_mv')} mV | Amperage={io.get('amperage_ma')} mA | Adapter={pd['adapter_watts']} W")
         print(f"Profile   : {pd['adaptive_profile']['profile']} — {pd['adaptive_profile']['heavy_cleanup_policy']}")

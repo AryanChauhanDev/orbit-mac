@@ -33,6 +33,32 @@ class ExactDuplicateJournal(unittest.TestCase):
     def recover(self, dry=False):
         return pp.recover_pending_dup_stage(str(self.undo), str(self.fixture.home), str(self.trash), dry_run=dry)
 
+    def assert_one_verified_fixture_stage(self, result, rename, undo_dir):
+        # An OK journal can contain only skips; success here requires a data move.
+        self.assertTrue(result["journal_complete"])
+        self.assertEqual(len(result.get("moved", [])), 1, result)
+        row, = result["moved"]
+        batch = result["undo_batch"]
+        slot = batch.removeprefix("dup-undo-").removesuffix(".json")
+        staged = self.trash / slot / ("0-" + self.original.name)
+        expected_paths = (str(self.original), str(staged))
+        rename.assert_called_once()
+        self.assertEqual(rename.call_args.args, expected_paths)
+        self.assertEqual((row["from"], row["to"]), expected_paths)
+        self.assertEqual(row["postcheck"], {"ok": True, "restored": False})
+        self.assertFalse(self.original.exists())
+        self.assertEqual(staged.read_bytes(), self.keeper.read_bytes())
+        size = len(self.keeper.read_bytes())
+        self.assertEqual((result["staged_bytes"], result["committed_staged_bytes"],
+                          result["freed_bytes"]), (size, size, 0))
+        manifest = Path(result["undo_manifest"])
+        self.assertEqual(manifest, undo_dir / batch)
+        receipt = json.loads(manifest.read_text())
+        self.assertEqual(receipt["stage_status"], "verified")
+        self.assertEqual(receipt["moved"], [row])
+        self.assertEqual(receipt["restore_expected"], {"0": row["file_identity"]})
+        return manifest, staged
+
     def fail_at_final(self):
         write = pp._write_cache_undo
         def fail(path, data):
@@ -71,13 +97,21 @@ class ExactDuplicateJournal(unittest.TestCase):
                 self.assertEqual(first["file_identity"], list(pp._path_identity(src)))
                 self.assertEqual(first["sha256"], pp._sha256_file(src))
             return rename(src,dst,**kw)
-        with mock.patch.object(pp, "_rename_dup_restore_exclusive", side_effect=observed):
+        with mock.patch.object(pp, "_rename_dup_restore_exclusive", side_effect=observed) as forward:
             out = self.cycle()
         self.assertTrue(out["ok"]); self.assertFalse(self.pending.exists())
         self.assertEqual(self.recover()["reason"], "no_pending")
-        manifest = Path(out["undo_manifest"])
-        self.assertTrue(pp.restore_dup_manifest(str(manifest),home=str(self.fixture.home))["ok"])
+        manifest, staged = self.assert_one_verified_fixture_stage(out, forward, self.undo)
+        with mock.patch.object(pp, "_rename_dup_restore_exclusive", wraps=rename) as reverse:
+            restored = pp.restore_dup_manifest(str(manifest), home=str(self.fixture.home))
+        self.assertTrue(restored["ok"])
+        reverse.assert_called_once()
+        self.assertEqual(reverse.call_args.args, (str(staged), str(self.original)))
+        self.assertEqual(restored["actions"], ["dup_restore:1files"])
+        self.assertFalse(staged.exists())
         self.assertEqual(self.original.read_bytes(), self.keeper.read_bytes())
+        confirmation = json.loads(manifest.read_text())["selected_undo"]
+        self.assertEqual((confirmation["state"], confirmation["confirmed_at_original"]), ("complete", 1))
 
     def test_final_write_failure_preview_and_recovery_retry_without_overwriting(self):
         initial = self.fail_at_final()
@@ -213,7 +247,8 @@ class ExactDuplicateJournal(unittest.TestCase):
         sync, rename = pp._fsync_folder, pp._rename_dup_restore_exclusive
         synced = []
         def note(path):
-            synced.append(Path(path)); return sync(path)
+            sync(path)
+            synced.append(Path(path))
         def check(src, dst, **kw):
             if src == str(self.original):
                 self.assertIn(self.undo.parent, synced)  # new missing undo ancestor
@@ -221,11 +256,13 @@ class ExactDuplicateJournal(unittest.TestCase):
                 self.assertIn(self.trash, synced)  # contains private slot
             return rename(src, dst, **kw)
         self.undo = self.fixture.base/"nested"/"second"/"journal"
-        with mock.patch.object(pp,"_fsync_folder",side_effect=note),                 mock.patch.object(pp,"_rename_dup_restore_exclusive",side_effect=check):
+        with (mock.patch.object(pp, "_fsync_folder", side_effect=note),
+              mock.patch.object(pp, "_rename_dup_restore_exclusive", side_effect=check) as forward):
             out = pp.dup_clean_cycle(now=self.fixture.now, cfg={}, home=str(self.fixture.home),
                 state_path=str(self.fixture.state), trash_dir=str(self.trash), undo_dir=str(self.undo),
                 dhash_fn=lambda _:0, dims_fn=lambda _:(32,32))
         self.assertTrue(out["ok"])
+        self.assert_one_verified_fixture_stage(out, forward, self.undo)
 
     def test_uncertain_final_link_does_not_retire_if_live_outcomes_changed(self):
         sync = pp._fsync_folder
@@ -262,15 +299,32 @@ class ExactDuplicateJournal(unittest.TestCase):
             return pp.dup_clean_cycle(now=self.fixture.now, cfg={}, home=str(self.fixture.home),
                 state_path=str(self.fixture.state), trash_dir=str(self.trash), undo_dir=str(undo),
                 dhash_fn=lambda _:0, dims_fn=lambda _:(32,32))
-        sync = pp._fsync_folder
+        sync, rename = pp._fsync_folder, pp._rename_dup_restore_exclusive
+        failed_flushes = []
         def persistent_failure(path):
             if Path(path) == anchor/"nested":
+                failed_flushes.append(Path(path))
                 raise OSError("fixture: underlying metadata barrier continues failing")
             return sync(path)
-        with mock.patch.object(pp,"_fsync_folder",side_effect=persistent_failure):
+        with (mock.patch.object(pp, "_fsync_folder", side_effect=persistent_failure),
+              mock.patch.object(pp, "_rename_dup_restore_exclusive", wraps=rename) as blocked):
             self.assertFalse(attempt()["ok"]); self.assertTrue(undo.is_dir())
             self.assertFalse(attempt()["ok"]); self.assertTrue(self.original.is_file())
-        self.assertTrue(attempt()["ok"])
+        self.assertEqual(failed_flushes, [anchor/"nested"] * 2)
+        blocked.assert_not_called()
+
+        confirmed_flushes = []
+        def note_flush(path):
+            sync(path)
+            confirmed_flushes.append(Path(path))
+        def rename_after_flush(src, dst, **kw):
+            self.assertIn(anchor/"nested", confirmed_flushes)
+            return rename(src, dst, **kw)
+        with (mock.patch.object(pp, "_fsync_folder", side_effect=note_flush),
+              mock.patch.object(pp, "_rename_dup_restore_exclusive", side_effect=rename_after_flush) as forward):
+            out = attempt()
+        self.assertTrue(out["ok"])
+        self.assert_one_verified_fixture_stage(out, forward, undo)
 
     def test_uncertain_link_must_account_for_every_planned_item(self):
         sync = pp._fsync_folder

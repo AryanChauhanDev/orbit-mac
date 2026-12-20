@@ -269,7 +269,9 @@ class DuplicateStageEvidence(unittest.TestCase):
             self.assertEqual(policy["duplicates"]["mode"], "apply")
             self.assertEqual(policy["duplicates"]["observed_epoch"], self.now + 1)
             modules = {m["key"]:m for m in data["adaptive"]["modules"]["modules"]}
-            self.assertEqual(modules["dup_clean"]["state"], "eligible")
+            self.assertEqual(modules["dup_clean"]["state"], "eligible")  # existing machine-readable policy
+            self.assertIn("Evaluation allowed at that check", modules["dup_clean"]["disabled_reason"])
+            self.assertIn("No candidate is verified safe", modules["dup_clean"]["disabled_reason"])
             self.assertEqual(rendered["origin"], "current_cycle")
             self.assertEqual(rendered["receipt"]["committed_bytes"], len(self.payload))
             self.assert_no_file_metadata(rendered["receipt"])

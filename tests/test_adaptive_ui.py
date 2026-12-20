@@ -337,12 +337,21 @@ class DashboardBuilderTest(unittest.TestCase):
                       e["actions"][1]["explanation"])
         self.assertEqual(dashboard.build_action_explanations(None)
                          ["kind"], "unavailable")
+        exact = dashboard.explain_action("dup_staged:exact:1files:123bytes")
+        self.assertIn("recorded undo batch is historical", exact)
+        self.assertIn("restore readiness", exact.lower())
+        self.assertIn("were not verified", exact)
 
     def test_module_toggles_states_and_disabled_reason(self):
         m = dashboard.build_module_toggles(_snapshot()["config"])
         by_key = {x["key"]: x for x in m["modules"]}
         self.assertEqual(by_key["dup_clean"]["state"], "report_only")
         self.assertEqual(by_key["dup_clean"]["kind"], "observed")
+        for raw, label in (({"PERF_PLUS_DUP_CLEAN":"1"}, "Configured on"), ({}, "Built-in default on")):
+            modules = dashboard.build_module_toggles(raw)["modules"]
+            dup = next(row for row in modules if row["key"] == "dup_clean")
+            self.assertEqual(dup["state"], "on")  # configured state only, no scheduled receipt
+            self.assertIn(label + "; effective policy unverified.", dup["disabled_reason"])
         self.assertEqual(by_key["security_guard"]["state"], "notify_only")
         # absent key with cfg present -> built-in default, estimated
         self.assertEqual(by_key["governor"]["state"], "on")

@@ -574,8 +574,8 @@ def build_undo_center(manifests: Optional[List[Dict[str, Any]]],
                       limit: int = 20) -> Dict[str, Any]:
     """Undo-center data from undo manifests passed in (dicts as written
     by perf_plus: {epoch, moved: [{from, to, size_bytes, category}]}).
-    Restorable count is only claimed when exists_fn can verify the
-    Trash copy still exists; otherwise it stays unavailable."""
+    The legacy restorable_items key counts present destination paths; no
+    current restore safety or file identity is verified here."""
     if manifests is None:
         return {"kind": "unavailable", "manifests": [],
                 "total_items": None, "total_bytes": None,
@@ -618,7 +618,8 @@ _ACTION_EXPLANATIONS = (
     ("auto_clean_report:", "Cache candidates were reported; no files were moved."),
     ("auto_clean_staged:", "Verified cache entries were staged in Trash with undo; this does not free disk space."),
     ("dup_plan:", "Duplicate candidates were identified; this is a plan, not a removal."),
-    ("dup_staged:", "Verified duplicate entries were staged in Trash with undo; this does not free disk space."),
+    ("dup_staged:", "Orbit reported staging files in Trash. Any recorded undo batch is historical; "
+     "restore readiness and disk space gained were not verified by this record."),
     ("auto_clean", "Cache activity was reported; this entry alone does not establish a move or space saving."),
     ("duplicate", "Duplicate activity was reported; this entry alone does not establish a move or space saving."),
     ("security", "Security Guard recorded or quarantined a suspicious "
@@ -719,6 +720,8 @@ def _scheduled_storage_module(key, label, cfg_key, row):
             text += "Automatic cleanup blocked: {}.".format(", ".join(reasons))
         elif configured is None:
             text += "Automatic cleanup blocked: preference unavailable."
+        elif key == "dup_clean" and mode == "apply":
+            text += "Evaluation allowed at that check. No candidate is verified safe to move by this setting."
         else:
             text += "Effective at check: {}. This does not mean it ran.".format(modes[mode])
     return {"key":key, "label":label, "config_key":cfg_key, "state":state, "kind":kind,
@@ -755,14 +758,17 @@ def build_module_toggles(cfg: Optional[Dict[str, Any]] = None,
                             "source": "fixed safety policy",
                             "toggleable": False, "disabled_reason": "Read-only UI: visual similarity cannot authorize a Trash move."})
             continue
+        state = _module_state(raw) if raw is not None else "unknown"
+        reason = f"Read-only UI: change {cfg_key} in the Orbit config file, then restart the cycle."
+        if key == "dup_clean" and state == "on":
+            setting = "Built-in default on" if kind == "estimated" else "Configured on"
+            reason = f"Read-only UI. {setting}; effective policy unverified."
         modules.append({
             "key": key, "label": label, "config_key": cfg_key,
-            "state": _module_state(raw) if raw is not None else "unknown",
+            "state": state,
             "kind": kind, "source": source,
             "toggleable": False,
-            "disabled_reason": "Read-only UI: change {} in the Orbit "
-                               "config file, then restart the cycle."
-                               .format(cfg_key),
+            "disabled_reason": reason,
         })
     return {"kind": "observed" if (cfg is not None or env is not None or any(m["kind"]=="observed" for m in modules))
             else "unavailable", "modules": modules}
@@ -1680,8 +1686,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       const g = a.graphs[k] || {};
       return `<div class="row-kv"><span>History: ${esc(k)}</span><span class="mono">${g.sample_count ? esc(g.sample_count) + " samples • latest " + esc(g.latest) + esc(g.unit) : "unavailable — no samples"} ${kindPill(g.kind)}</span></div>`;
     }).join("");
+    const moduleStateLabel = m => {
+      if (m.key !== "dup_clean") return m.state;
+      if (m.state === "eligible") return "evaluation allowed";
+      if (m.state === "on") return (m.kind === "estimated" ? "default on" : "configured on") + "; effective policy unverified";
+      return m.state;
+    };
     const modRows = mods.map(m =>
-      `<div class="row-kv"><span>${esc(m.label)}<div class="kpi-sub">${esc(m.disabled_reason || "Read-only in dashboard")}</div></span><span class="mono">${esc(m.state)} ${kindPill(m.kind)} <button class="btn sm" type="button" disabled title="${esc(m.disabled_reason)}" aria-label="Toggle ${esc(m.label)} unavailable: ${esc(m.disabled_reason || "read-only")}">Toggle</button></span></div>`
+      `<div class="row-kv"><span>${esc(m.label)}<div class="kpi-sub">${esc(m.disabled_reason || "Read-only in dashboard")}</div></span><span class="mono">${esc(moduleStateLabel(m))} ${kindPill(m.kind)} <button class="btn sm" type="button" disabled title="${esc(m.disabled_reason)}" aria-label="Toggle ${esc(m.label)} unavailable: ${esc(m.disabled_reason || "read-only")}">Toggle</button></span></div>`
     ).join("");
     const dup = a.duplicates || {};
     const undo = a.undo_center || {};
@@ -1695,7 +1707,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       safety_gate: "Staging blocked by the safety gate.",
       journal_not_ready: "An existing staging journal or its safety could not be verified.",
       journal_prepare_failed: "Staging could not start: journal preparation failed.",
-      entries_not_staged: "No planned entries were staged.",
+      entries_not_staged: "Planned entries did not clear staging. No files were staged.",
       postcheck_failed_recovery_pending: "Post-check failed; recovery confirmation is pending.",
       stage_move_unresolved: "A staging attempt is unresolved.",
       final_journal_unconfirmed: "Staging was observed, but the final journal is unconfirmed.",
@@ -1712,6 +1724,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     const countBytes = (n, b) => n + (n === 1 ? " file" : " files") + " / " + Number(b).toLocaleString() + " bytes";
     const stagePanel = '<section id="exact-duplicate-stage" aria-label="Exact-duplicate cleanup evidence">' +
       kv("Exact-duplicate cleanup", exact.kind === "observed" ? reasons[receipt.reason] : "Last evaluation unavailable") +
+      kv("Checks before staging", "Permission only lets Orbit evaluate a plan. It checks both copies, their identity and content, and signs of file use.") +
+      kv("File-use limit", "A quiet check cannot establish that a file is unused. This panel records plans and staging evidence, not proof that a move was safe.") +
       (exact.kind === "observed" ?
         kv("Last evaluated", new Date(receipt.epoch * 1000).toLocaleString() + " (" + exact.age + " at snapshot)") +
         kv("Evidence source", exact.origin === "current_cycle" ? "Current cycle snapshot (status record not read back)" : "Retained local record") +
@@ -1721,7 +1735,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         kv("Journal-verified staging", receipt.committed_files == null ? "Unconfirmed" : countBytes(receipt.committed_files, receipt.committed_bytes)) +
         (receipt.observed_uncommitted_files ? kv("Observed before journal confirmation", countBytes(receipt.observed_uncommitted_files, receipt.observed_uncommitted_bytes)) : "") +
         (receipt.reported_skips ? kv("Reported skips", receipt.reported_skips) : "") +
-        (receipt.undo_batch ? kv("Recorded undo batch", receipt.undo_batch + " (current undo readiness not checked)") : "") +
+        (receipt.undo_batch ? kv("Historical undo batch", receipt.undo_batch + " (current restore readiness not verified)") : "") +
         (receipt.marker_cleanup_pending ? kv("Journal marker cleanup", "Still unconfirmed at that evaluation") : "") : "") +
       kv("Disk space gained", "Not measured. Moving files to same-volume Trash is staging, not removal.") + "</section>";
     el.innerHTML =

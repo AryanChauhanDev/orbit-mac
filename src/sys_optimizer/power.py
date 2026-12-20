@@ -20,13 +20,15 @@ def collect_ioreg_battery() -> Dict[str, Any]:
         items = plistlib.loads(out)
     except Exception:
         return {"present": False}
-    if not items or not isinstance(items, list):
+    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
         return {"present": False}
 
     d = items[0]
     bdata = d.get("BatteryData") or {}
     ptel = d.get("PowerTelemetryData") or {}
     adapter = d.get("AdapterDetails") or {}
+    if not all(isinstance(fields, dict) for fields in (bdata, ptel, adapter)):
+        return {"present": False}
 
     design_mah = bdata.get("DesignCapacity") or d.get("DesignCapacity")
     nominal_mah = bdata.get("NominalChargeCapacity") or d.get("NominalChargeCapacity")
@@ -99,10 +101,17 @@ def collect_sppower(ro_conn=None, force_live: bool = False) -> Dict[str, Any]:
     except ValueError:
         return res
 
-    for item in data.get("SPPowerDataType", []):
+    items = data.get("SPPowerDataType") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return res
+    for item in items:
+        if not isinstance(item, dict):
+            continue
         name = item.get("_name", "")
         if name == "spbattery_information":
             hi = item.get("sppower_battery_health_info") or {}
+            if not isinstance(hi, dict):
+                continue
             res["available"] = True
             res["health_status"] = hi.get("sppower_battery_health", "Unknown")
             cap_str = str(hi.get("sppower_battery_health_maximum_capacity", "")).rstrip("%")
@@ -273,19 +282,20 @@ def collect_power_detail(
             if c["cpu_pct"] > 0:
                 top_drain.append(c)
 
+    battery_health = battery_health_summary(ioreg, sppower)
     return {
         "ioreg": ioreg,
         "sppower": sppower,
         "calibrated_health_pct": calibrated_pct,
         "effective_health_pct": effective_health,
         "health_status": sppower.get("health_status", "Unknown"),
-        "cycle_count": ioreg.get("cycle_count") or sppower.get("cycle_count"),
+        "cycle_count": battery_health["cycle_count"],
         "power_watts": ioreg.get("battery_power_watts"),
         "adapter_watts": sppower.get("charger_watts") or ioreg.get("adapter_watts"),
         "assertions": assertions,
         "top_cpu_drain": top_drain,
         "adaptive_profile": adaptive,
-        "battery_health": battery_health_summary(ioreg, sppower),
+        "battery_health": battery_health,
         "charging_recommendation": recommend_charging_profile(
             on_battery=telemetry.get("power", {}).get("on_battery"),
             is_charging=ioreg.get("is_charging"),
@@ -465,6 +475,21 @@ def battery_health_summary(ioreg: Optional[Dict[str, Any]] = None,
         effective, source = raw, "ioreg_raw"
     else:
         effective, source = None, None
+    # A new battery can legitimately have zero cycles. Prefer the hardware
+    # count even in that case, and never treat bools or invalid counts as data.
+    cycle_count = cycle_count_source = None
+    for provider, sample, observed in (
+        ("ioreg", ioreg, "present"), ("system_profiler", sppower, "available"),
+    ):
+        # An explicit unavailable or invalid marker cannot lend old numbers
+        # authority. Older inputs lacked the marker and remain compatible.
+        if observed in sample and sample[observed] is not True:
+            continue
+        value = sample.get("cycle_count")
+        if type(value) is int and value >= 0:
+            cycle_count, cycle_count_source = value, provider
+            break
+
     condition = sppower.get("health_status") or sppower.get("condition")
     return {
         "available": effective is not None,
@@ -474,7 +499,8 @@ def battery_health_summary(ioreg: Optional[Dict[str, Any]] = None,
         "calibrated_health_pct": calibrated,
         "raw_health_pct": raw,
         "condition": condition if condition and condition != "Unknown" else None,
-        "cycle_count": ioreg.get("cycle_count") or sppower.get("cycle_count"),
+        "cycle_count": cycle_count,
+        "cycle_count_source": cycle_count_source,
         # Apple service threshold is commonly <80% maximum capacity.
         "degraded": (effective is not None and effective < 80),
         "reason": None if effective is not None else
