@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="Orbit AI logo" width="128" />
+<img src="assets/logo.png" alt="Orbit AI logo" width="160" />
 
 # Orbit AI
 
