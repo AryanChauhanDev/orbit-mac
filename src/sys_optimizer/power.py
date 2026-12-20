@@ -1,12 +1,41 @@
 """Battery health, wattage, thermal state, sleep assertions, and adaptive power profiles."""
 
 import json
+import math
 import plistlib
 import re
 import time
 from typing import Any, Dict, List, Optional
 
 from sys_optimizer.core import get_cached, run_cmd
+
+
+def _battery_measurement(value: Any, *, positive: bool = False) -> Optional[float]:
+    # I/O Registry properties can be numeric strings, but malformed values,
+    # booleans, or non-finite numbers aren't measurements.
+    if type(value) not in (int, float, str):
+        return None
+    try:
+        numeric = float(value)
+    except (ValueError, OverflowError):
+        return None
+    if not math.isfinite(numeric) or (positive and numeric <= 0):
+        return None
+    if type(value) is str and numeric == 0.0:
+        # A tiny nonzero decimal can round to zero in binary float. Only
+        # report zero when the source text actually says zero.
+        from decimal import Decimal, InvalidOperation
+
+        try:
+            if not Decimal(value).is_zero():
+                return None
+        except InvalidOperation:
+            return None
+    return value if type(value) is int else numeric
+
+
+def _rounded_battery_measurement(value: float, digits: int) -> Optional[float]:
+    return round(value, digits) if math.isfinite(value) else None
 
 
 def collect_ioreg_battery() -> Dict[str, Any]:
@@ -30,28 +59,33 @@ def collect_ioreg_battery() -> Dict[str, Any]:
     if not all(isinstance(fields, dict) for fields in (bdata, ptel, adapter)):
         return {"present": False}
 
-    design_mah = bdata.get("DesignCapacity") or d.get("DesignCapacity")
-    nominal_mah = bdata.get("NominalChargeCapacity") or d.get("NominalChargeCapacity")
-    raw_max_mah = bdata.get("AppleRawMaxCapacity") or d.get("AppleRawMaxCapacity")
+    design_mah = _battery_measurement(bdata.get("DesignCapacity") or d.get("DesignCapacity"), positive=True)
+    nominal_mah = _battery_measurement(bdata.get("NominalChargeCapacity") or d.get("NominalChargeCapacity"), positive=True)
+    raw_max_mah = _battery_measurement(bdata.get("AppleRawMaxCapacity") or d.get("AppleRawMaxCapacity"), positive=True)
     raw_cur_mah = bdata.get("AppleRawCurrentCapacity") or d.get("AppleRawCurrentCapacity")
 
-    batt_power_mw = ptel.get("BatteryPower")
+    raw_power_mw = ptel.get("BatteryPower")
+    batt_power_mw = _battery_measurement(raw_power_mw)
     sys_load_mw = ptel.get("SystemLoad")
-    voltage_mv = d.get("Voltage")
-    amperage_ma = d.get("Amperage")
+    voltage_mv = _battery_measurement(d.get("Voltage"))
+    # Pack voltage is nonnegative; current carries the direction of flow.
+    if voltage_mv is not None and voltage_mv < 0:
+        voltage_mv = None
+    amperage_ma = _battery_measurement(d.get("Amperage"))
 
     raw_health_pct: Optional[float] = None
-    if design_mah and raw_max_mah:
-        raw_health_pct = round((float(raw_max_mah) * 100.0) / float(design_mah), 1)
+    if design_mah is not None and raw_max_mah is not None:
+        raw_health_pct = _rounded_battery_measurement((float(raw_max_mah) * 100.0) / design_mah, 1)
     nominal_health_pct: Optional[float] = None
-    if design_mah and nominal_mah:
-        nominal_health_pct = round((float(nominal_mah) * 100.0) / float(design_mah), 1)
+    if design_mah is not None and nominal_mah is not None:
+        nominal_health_pct = _rounded_battery_measurement((float(nominal_mah) * 100.0) / design_mah, 1)
 
     power_watts: Optional[float] = None
     if batt_power_mw is not None:
-        power_watts = round(float(batt_power_mw) / 1000.0, 2)
-    elif voltage_mv is not None and amperage_ma is not None:
-        power_watts = round((float(voltage_mv) * float(amperage_ma)) / 1000000.0, 2)
+        power_watts = round(batt_power_mw / 1000.0, 2)
+    elif raw_power_mw is None and voltage_mv is not None and amperage_ma is not None:
+        # Keep the existing fallback only when the preferred source is absent.
+        power_watts = _rounded_battery_measurement((float(voltage_mv) * float(amperage_ma)) / 1000000.0, 2)
 
     return {
         "present": True,
