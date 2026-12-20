@@ -4948,6 +4948,24 @@ def _path_identity(path: str) -> Optional[Tuple[int, int, int, int, int]]:
     return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns)
 
 
+def _equal_regular_bytes(source, keeper):
+    """Compare independent descriptors without following final symlinks."""
+    def checked_open(path, flags):
+        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        with open(source, "rb", opener=checked_open) as a, open(keeper, "rb", opener=checked_open) as b:
+            if not all(stat.S_ISREG(os.fstat(f.fileno()).st_mode) for f in (a, b)):
+                return False
+            while True:
+                chunk = a.read(1024 * 1024)
+                if chunk != b.read(1024 * 1024):
+                    return False
+                if not chunk:
+                    return True
+    except OSError:
+        return False
+
+
 def crosscheck_removal(path: str, expected_size=None, expected_hash=None,
                        keep_path: Optional[str] = None,
                        scheduled_paths=(), now: Optional[float] = None,
@@ -5057,6 +5075,8 @@ def crosscheck_removal(path: str, expected_size=None, expected_hash=None,
             return fail("keep_copy_hash_unavailable")
         if (expected_hash and keep_digest != expected_hash) or (scope == "dup" and digest != keep_digest):
             return fail("keep_copy_hash_mismatch")
+        if scope == "dup" and not _equal_regular_bytes(path, keep_path):
+            return fail("keep_copy_bytes_unverified")
         if _path_identity(keep_path) != keep_identity:
             return fail("keep_copy_changed")
         checks["keep_copy"] = True
@@ -5081,6 +5101,8 @@ def crosscheck_removal(path: str, expected_size=None, expected_hash=None,
     identity = (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns)
     if _path_identity(path) != identity:
         return fail("identity_changed")
+    if scope == "dup" and _path_identity(keep_path) != keep_identity:
+        return fail("keep_copy_changed")
     checks["second_scan"] = True
     return {"ok": True, "skip_reason": None, "checks": checks,
             "path": path, "keep_path": keep_path, "sha256": digest,

@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -129,7 +130,9 @@ def prepare_test_trust(root, fixture):
     # Keep the same manifest scope: don't omit changed candidate files or
     # accept any payload path outside of the temporary fixture.
     files = {}
-    for relative in old["files"]:
+    gate = runpy.run_path(str(REPO / ".github/verification/orbit_acceptance.py"))
+    required = gate["inventory"](fixture) - gate["UNSIGNED_NON_RUNTIME"]
+    for relative in sorted(required | set(old["files"])):
         path = fixture.joinpath(*checked_rel(relative).parts)
         files[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
     manifest = {"version": old["version"], "artifact": "payload",

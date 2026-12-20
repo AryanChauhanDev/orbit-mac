@@ -77,6 +77,26 @@ class SimilarityPolicy(unittest.TestCase):
                 result = pp.crosscheck_removal(str(a), now=self.now, home=str(self.home), scope="dup", keep_path=keep)
                 self.assertFalse(result["ok"]); self.assertEqual(result["skip_reason"], reason)
 
+    def test_equal_digest_alone_does_not_authorize_staging(self):
+        a = self.write("Downloads/a.png", b"a" * 5000)
+        b = self.write("Documents/b.png", b"a" * 4999 + b"b")
+        result = pp.crosscheck_removal(str(a), now=self.now, home=str(self.home),
+                                       keep_path=str(b), hash_fn=lambda _: "0" * 64)
+        self.assertEqual(result["skip_reason"], "keep_copy_bytes_unverified")
+
+    def test_keeper_disappears_during_open_check(self):
+        a = self.write("Downloads/a.png", b"a" * 5000)
+        b = self.write("Documents/b.png", a.read_bytes())
+
+        def check_open(_):
+            b.unlink()
+            return False
+
+        result = pp.crosscheck_removal(str(a), now=self.now, home=str(self.home),
+                                       keep_path=str(b), open_fn=check_open)
+        self.assertEqual(result["skip_reason"], "keep_copy_changed")
+        self.assertTrue(a.exists())
+
     def test_keeper_symlink_and_hard_link_are_not_independent_copies(self):
         a = self.write("Downloads/a.png", solid_rgb_png(80))
         symlink = self.home/"Documents/link"; symlink.symlink_to(a)
