@@ -22,6 +22,14 @@ MONITOR ──▶ DIAGNOSE ──▶ DECIDE ──▶ ACT ──▶ MEASURE ─�
 
 ---
 
+## Orbit console
+
+![Orbit in dark mode showing the governor, storage, network, Safari advisories and two history charts](docs/screenshots/orbit-dark.png)
+
+[Light theme](docs/screenshots/orbit-light.png) · [Compact window](docs/screenshots/orbit-compact.png) · [Audit log and release gates](docs/screenshots/orbit-audit.png)
+
+Captured on Apple Silicon from the [fresh-install candidate](https://github.com/AryanChauhanDev/orbit-mac/commit/fcb747b79f8fc5a21c51ec561c41c2fe92918d95) with an isolated home. The charts show 24 telemetry readings and eight network samples collected over roughly two minutes. The 24h control selects the display window. Empty audit history and pending checks reflect this session.
+
 ## Verify a local macOS build
 
 From the repository root, [build the disk image](scripts/build-release.sh) and check its SHA-256 digest before distributing it.
