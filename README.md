@@ -284,3 +284,8 @@ network jitter/packet-loss diagnostics (report-only), self-healing
 incremental index. Emergency stop: `PERF_PLUS_EMERGENCY_STOP=1` pauses
 all automatic actions. Requirement tracking: `docs/MASTER_REQUIREMENTS.md`.
 DMG unsigned (no Apple Developer credentials): right-click → Open.
+
+
+## License
+
+Released under the [MIT License](LICENSE).
