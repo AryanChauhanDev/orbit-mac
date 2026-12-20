@@ -1,4 +1,6 @@
-<img src="assets/banner.png" alt="Orbit AI banner" width="100%" />
+<p align="center">
+  <img src="assets/banner.png" alt="Orbit AI — autonomous zero-sudo macOS optimizer" width="100%" />
+</p>
 
 <div align="center">
 <img src="https://skillicons.dev/icons?i=py,apple,sqlite,git,githubactions&theme=dark" alt="Python, macOS, SQLite, Git and GitHub Actions" />
@@ -19,6 +21,10 @@ It runs a closed, verifiable autonomous loop inside a single macOS user LaunchAg
 ```text
 MONITOR ──▶ DIAGNOSE ──▶ DECIDE ──▶ ACT ──▶ MEASURE ──▶ VERIFY ──▶ RECOVER
 ```
+
+<p align="center">
+  <img src="assets/architecture.png" alt="Orbit AI autonomous loop: monitor, diagnose, decide, act and verify, recover" width="100%" />
+</p>
 
 ---
 
