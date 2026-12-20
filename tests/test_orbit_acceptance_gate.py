@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import textwrap
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,7 +24,7 @@ def fixture_env():
     return dict(
         ORBIT_CANDIDATE_SHA="1" * 40, ORBIT_GATE_SHA="2" * 40, ORBIT_VERSION="2.5.5",
         GITHUB_RUN_ID="125", GITHUB_RUN_ATTEMPT="1", GITHUB_ACTIONS="true",
-        GITHUB_REPOSITORY="AryanChauhan4547/orbit-mac", GITHUB_EVENT_NAME="workflow_dispatch",
+        GITHUB_REPOSITORY="AryanChauhanDev/orbit-mac", GITHUB_EVENT_NAME="workflow_dispatch",
         GITHUB_REF="refs/heads/main",
     )
 
@@ -64,6 +65,25 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn("runs-on: macos-15", workflow)
         self.assertIn("GITHUB_RUN_ATTEMPT", workflow)
 
+    def test_batch_shell_requires_exact_canonical_repository(self):
+        workflow = (ROOT / ".github/workflows/orbit-acceptance-batch.yml").read_text()
+        preflight = workflow.split("      - name: Reject mutable refs", 1)[1]
+        preflight = textwrap.dedent(preflight.split("        run: |\n", 1)[1]
+                                   .split("\n\n", 1)[0])
+        valid = fixture_env()
+        self.assertEqual(subprocess.run(["bash", "-c", preflight], env=valid,
+                                        capture_output=True, timeout=10).returncode, 0)
+        for variable, value in (("GITHUB_REPOSITORY", "AryanChauhan4547/orbit-mac"),
+                                ("GITHUB_REPOSITORY", "another-owner/orbit-mac"),
+                                ("GITHUB_EVENT_NAME", "push"),
+                                ("GITHUB_REF", "refs/tags/v2.5.5"),
+                                ("GITHUB_RUN_ATTEMPT", "2")):
+            with self.subTest(variable=variable, value=value):
+                invalid = dict(valid, **{variable: value})
+                result = subprocess.run(["bash", "-c", preflight], env=invalid,
+                                        capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+
 
 class IdentityTests(unittest.TestCase):
     def test_only_exact_sha_and_first_manual_run_can_count(self):
@@ -74,6 +94,7 @@ class IdentityTests(unittest.TestCase):
                                 ("GITHUB_REF", "refs/tags/v2.5.5"),
                                 ("GITHUB_EVENT_NAME", "push"),
                                 ("GITHUB_RUN_ID", ""),
+                                ("GITHUB_REPOSITORY", "AryanChauhan4547/orbit-mac"),
                                 ("GITHUB_REPOSITORY", "another-owner/orbit-mac")):
             with self.subTest(variable=variable):
                 with self.assertRaises(gate.GateError):

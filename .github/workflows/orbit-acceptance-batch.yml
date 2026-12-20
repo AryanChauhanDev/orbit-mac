@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ||
-                "$GITHUB_REPOSITORY" != 'AryanChauhan4547/orbit-mac' ||
+                "$GITHUB_REPOSITORY" != 'AryanChauhanDev/orbit-mac' ||
                 "$GITHUB_REF" != 'refs/heads/main' || "$GITHUB_RUN_ATTEMPT" != '1' ]]; then
             echo 'Dispatch this workflow on main; rerunning parts of a streak is not permitted.' >&2
             exit 1

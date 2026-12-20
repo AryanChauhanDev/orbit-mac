@@ -51,7 +51,7 @@ def identity(env):
     need(VERSION.fullmatch(version), "invalid requested release version")
     need(re.fullmatch(r"[1-9][0-9]*", run_id), "missing GitHub run identifier")
     need(env.get("GITHUB_ACTIONS") == "true" and
-         env.get("GITHUB_REPOSITORY", "").lower() == "aryanchauhan4547/orbit-mac" and
+         env.get("GITHUB_REPOSITORY", "").lower() == "aryanchauhandev/orbit-mac" and
          env.get("GITHUB_REF") == "refs/heads/main" and
          env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and
          env.get("GITHUB_RUN_ATTEMPT") == "1",
