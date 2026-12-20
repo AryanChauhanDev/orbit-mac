@@ -1,0 +1,83 @@
+name: ORBIT fresh v1 hosted verification batch (called only)
+
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      first_round:
+        required: true
+        type: number
+      last_round:
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 330
+    env:
+      ORBIT_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      ORBIT_VERSION: ${{ inputs.version }}
+      ORBIT_GATE_SHA: ${{ github.workflow_sha }}
+      ORBIT_FIRST_ROUND: ${{ inputs.first_round }}
+      ORBIT_LAST_ROUND: ${{ inputs.last_round }}
+    steps:
+      - name: Reject mutable refs, other triggers, and partial reruns
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ||
+                "$GITHUB_REPOSITORY" != 'AryanChauhanDev/orbit-mac' ||
+                "$GITHUB_REF" != 'refs/heads/main' || "$GITHUB_RUN_ATTEMPT" != '1' ]]; then
+            echo 'Dispatch this workflow on main; rerunning parts of a streak is not permitted.' >&2
+            exit 1
+          fi
+          [[ "$ORBIT_CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$ORBIT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+      - name: Check out immutable workflow code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: gate
+          persist-credentials: false
+
+      - name: Check out immutable production verifier (never the candidate verifier)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 692ed9a6dcb2685daba951e020dd822db7c8d069
+          path: trusted
+          persist-credentials: false
+
+      - name: Check out exact candidate source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          path: candidate
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Verify production signature, then run sequential isolated macOS checks
+        shell: bash
+        run: |
+          output="$RUNNER_TEMP/orbit-rounds-$ORBIT_FIRST_ROUND-$ORBIT_LAST_ROUND-run-$GITHUB_RUN_ID-attempt-1"
+          python gate/.github/fresh/acceptance.py batch \
+            --gate gate --trusted trusted --candidate candidate --output "$output"
+
+      - name: Upload logs for this batch (diagnostics only if failed)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: orbit-rounds-${{ inputs.first_round }}-${{ inputs.last_round }}-run-${{ github.run_id }}-attempt-1
+          path: ${{ runner.temp }}/orbit-rounds-${{ inputs.first_round }}-${{ inputs.last_round }}-run-${{ github.run_id }}-attempt-1/
+          if-no-files-found: error
+          retention-days: 14
