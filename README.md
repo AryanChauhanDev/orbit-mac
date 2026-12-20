@@ -1,32 +1,23 @@
-<p align="center">
-  <img src="assets/banner.png" alt="Orbit AI — autonomous zero-sudo macOS optimizer" width="100%" />
-</p>
-
 <div align="center">
-<img src="https://skillicons.dev/icons?i=py,apple,sqlite,git,githubactions&theme=dark" alt="Python, macOS, SQLite, Git and GitHub Actions" />
+
+<img src="assets/logo.png" alt="Orbit AI logo" width="128" />
+
+# Orbit AI
+
+**Fully automatic, zero-sudo macOS optimizer — monitor, diagnose, decide, act, verify.**
+
+[Architecture](#architecture) · [Quick start](#quick-start) · [Honest scope](#honest-scope)
+
+![macOS](https://img.shields.io/badge/macOS-13%2B-000000?style=for-the-badge&logo=apple)
+![Python](https://img.shields.io/badge/Python-stdlib%20only-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![Zero sudo](https://img.shields.io/badge/Privileges-Zero%20sudo-brightgreen?style=for-the-badge)
+![License MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
+
 </div>
 
-# ORBIT 2.5.5 — Autonomous, Zero-Sudo macOS Optimization & Telemetry
-
-[![macOS](https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon%20%26%20Intel-000000?logo=apple)](https://www.apple.com/macos/)
-[![Python](https://img.shields.io/badge/Python-3.9%E2%80%933.14%20(stdlib%20only)-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Zero Sudo](https://img.shields.io/badge/Privileges-Zero%20Sudo-brightgreen.svg)](#honest-scope)
-[![Zero Daemon](https://img.shields.io/badge/UI%20Architecture-Zero%20Daemon%20(0%20MB%20Idle)-blue.svg)](#architecture)
-
-ORBIT is a lightweight, local-first, zero-sudo macOS maintenance, adaptive resource governance, network diagnostics, and telemetry platform built with Python's standard library and SQLite WAL.
-
-It runs a closed, verifiable autonomous loop inside a single macOS user LaunchAgent (`StartInterval = 300s`, `Nice = 15`, `ProcessType = Background`):
-
-```text
-MONITOR ──▶ DIAGNOSE ──▶ DECIDE ──▶ ACT ──▶ MEASURE ──▶ VERIFY ──▶ RECOVER
-```
-
 <p align="center">
-  <img src="assets/architecture.png" alt="Orbit AI autonomous loop: monitor, diagnose, decide, act and verify, recover" width="100%" />
+  <img src="assets/architecture.png" alt="Orbit autonomous loop: monitor, diagnose, decide, act, verify, recover" width="100%" />
 </p>
-
----
 
 ## Verify a local macOS build
 
