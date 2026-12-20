@@ -58,6 +58,14 @@ class CleanupOptOut(unittest.TestCase):
         self.base.unlink()
         self.assertEqual("apply",cp.Gate().mode("global"))  # genuine undeclared default, not an unreadable file
 
+    def test_identical_stat_token_does_not_cache_permission(self):
+        self.base.write_text("AUTO_CLEAN=1")
+        gate = cp.Gate()
+        with mock.patch.object(cp, "_token", return_value=(1,)):
+            self.assertEqual("apply", gate.mode("global"))
+            self.base.write_text("AUTO_CLEAN=0")
+            self.assertEqual("off", gate.mode("global"))
+
     def run_routes(self,argv=(),flip_after_hk=False):
         h=wiring.LoopHarness()
         def snapshot():

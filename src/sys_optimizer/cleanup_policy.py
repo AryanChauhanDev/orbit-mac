@@ -33,8 +33,8 @@ def _token(s):
     return (s.st_dev, s.st_ino, s.st_mode, s.st_mtime_ns, s.st_ctime_ns, s.st_size)
 
 
-def _read(path, cache):
-    """Absent is distinct from denied/nonregular/malformed. Cache parsed choices only."""
+def _read(path):
+    """Absent is distinct from denied/nonregular/malformed. Always read current settings."""
     try:
         info=os.lstat(path)
     except FileNotFoundError:
@@ -42,9 +42,6 @@ def _read(path, cache):
     except OSError:
         return {},"unavailable"
     token=_token(info)
-    hit=cache.get(path)
-    if hit and hit[0]==token:
-        return hit[1],hit[2]
     if not stat.S_ISREG(info.st_mode) or info.st_size>_LIMIT:
         return {},"unavailable"
     try:
@@ -76,22 +73,21 @@ def _read(path, cache):
             opts[key]=(_mode(val[2] or val[3]) if key not in opts and val else None)
     except (OSError,ValueError):
         return {},"unavailable"
-    cache[path]=(token,opts,None)
     return opts,None
 
 
 class Gate:
-    """Same-call file identity cache; no writes, process-global state, or new action."""
+    """Re-read preferences on every admission, even on coarse timestamp filesystems."""
     def __init__(self,cfg=None,*,conf_path=None,runtime_path=None,env=None):
         from sys_optimizer import core
         self.cfg=cfg if isinstance(cfg,dict) else {}
         self.conf=core.CONF_FILE if conf_path is None else conf_path
         self.runtime=core.RUNTIME_CONF if runtime_path is None else runtime_path
         self.env=os.environ if env is None else env
-        self.cache={}
 
     def snapshot(self):
-        base,base_error=_read(self.conf,self.cache);rt,rt_error=_read(self.runtime,self.cache)
+        base,base_error=_read(self.conf)
+        rt,rt_error=_read(self.runtime)
         prev=self.cfg.get("automatic_cleanup_policy")
         result={}
         for scope,key in _KEYS.items():
