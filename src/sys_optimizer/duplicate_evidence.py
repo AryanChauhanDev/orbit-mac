@@ -31,6 +31,24 @@ _FIELDS = {"schema", "scope", "epoch", "outcome", "reason", "planned_files", "pl
            "marker_cleanup_pending", "capacity_gained_bytes"}
 
 
+_WALK_STATES = {"walk_returned", "walk_deadline", "home_list_unavailable", "walk_not_recorded"}
+_SCAN_FLAGS = {"read_error_seen", "hash_unavailable"}
+
+
+def _valid_scan_notes(notes):
+    # Exactly one termination observation; no raw path, exception or free text.
+    if (not isinstance(notes, list) or not 1 <= len(notes) <= 3
+            or any(type(item) is not str for item in notes)):
+        return False
+    flags = set(notes)
+    if (notes != sorted(flags) or len(flags & _WALK_STATES) != 1
+            or flags - _WALK_STATES - _SCAN_FLAGS):
+        return False
+    if "home_list_unavailable" in flags and len(flags) != 1:
+        return False
+    return not ("walk_not_recorded" in flags and "read_error_seen" in flags)
+
+
 def _pair(count, size):
     return (type(count) is int and type(size) is int
             and 0 <= count <= DUP_MAX_FILES_PER_RUN
@@ -39,10 +57,19 @@ def _pair(count, size):
 
 
 def _valid(receipt, now):
-    if not isinstance(receipt, dict) or set(receipt) != _FIELDS:
+    if not isinstance(receipt, dict) or type(receipt.get("schema")) is not int:
         return False
-    schema, epoch = receipt["schema"], receipt["epoch"]
-    if (type(schema) is not int or schema != 1 or receipt["scope"] != _SCOPE
+    schema = receipt["schema"]
+    if schema == 1:
+        if set(receipt) != _FIELDS:
+            return False  # historical receipts never measured discovery coverage
+    elif schema == 2:
+        if set(receipt) != _FIELDS | {"scan_observations"} or not _valid_scan_notes(receipt["scan_observations"]):
+            return False
+    else:
+        return False
+    epoch = receipt["epoch"]
+    if (receipt["scope"] != _SCOPE
             or type(epoch) is not int or not 0 < epoch <= now <= epoch + _TTL_SEC
             or receipt["capacity_gained_bytes"] is not None):
         return False
@@ -51,6 +78,8 @@ def _valid(receipt, now):
             or reason not in _REASONS.get(outcome, ())):
         return False
     files, size = receipt["planned_files"], receipt["planned_bytes"]
+    if schema == 2 and "home_list_unavailable" in receipt["scan_observations"] and files != 0:
+        return False
     committed, csize = receipt["committed_files"], receipt["committed_bytes"]
     observed, osize = receipt["observed_uncommitted_files"], receipt["observed_uncommitted_bytes"]
     skips, batch, marker = (receipt[k] for k in ("reported_skips", "undo_batch", "marker_cleanup_pending"))
@@ -93,7 +122,10 @@ def from_scheduled_cycle(result, epoch):
     files, size = len(sources), sum(x[0] for x in sources.values())
     if type(result.get("exact_bytes")) is not int or result["exact_bytes"] != size or not _pair(files, size):
         return None
-    out = {"schema": 1, "scope": _SCOPE, "epoch": epoch,
+    notes = result.get("scan_observations", ["walk_not_recorded"])
+    if not _valid_scan_notes(notes) or (files and "home_list_unavailable" in notes):
+        return None
+    out = {"schema": 2, "scope": _SCOPE, "epoch": epoch, "scan_observations": list(notes),
            "planned_files": files, "planned_bytes": size, "reported_skips": 0,
            "committed_files": 0, "committed_bytes": 0, "undo_batch": None,
            "observed_uncommitted_files": 0, "observed_uncommitted_bytes": 0,

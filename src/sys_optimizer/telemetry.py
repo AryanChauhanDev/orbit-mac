@@ -315,7 +315,8 @@ def _collect_sysctl() -> Dict[str, Any]:
     p_cores = parse_int(4, 0)
     e_cores = parse_int(5, 0)
 
-    load_vals = re.findall(r"[0-9]+(?:\.[0-9]+)?", line(6))
+    load_line = line(6)
+    load_vals = re.findall(r"[0-9]+(?:\.[0-9]+)?", load_line)
     load_1m = float(load_vals[0]) if len(load_vals) >= 1 else 0.0
     load_5m = float(load_vals[1]) if len(load_vals) >= 2 else 0.0
     load_15m = float(load_vals[2]) if len(load_vals) >= 3 else 0.0
@@ -331,12 +332,15 @@ def _collect_sysctl() -> Dict[str, Any]:
     vm_pressure = parse_int(8, -1)
     pressure_map = {1: "normal", 2: "warn", 4: "critical"}
 
-    # The legacy projection uses defaults for display. Record acquisition
-    # separately so defaults never authorize an effective profile change.
+    # Keep the legacy numeric defaults and Governor admission independent
+    # from whether reports can label this particular load tuple as measured.
     clean = rc == 0 and not (err or "").strip() and len(lines) == len(keys)
-    load_shape = re.fullmatch(r"(?:\{\s*)?\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?){2}(?:\s*\})?", line(6))
-    cpu_known = bool(clean and line(3).isdigit() and hw_ncpu > 0 and load_shape
-                     and line(6).startswith("{") == line(6).endswith("}"))
+    load_shape = re.fullmatch(r"(?:\{\s*)?\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?){2}(?:\s*\})?", load_line)
+    complete_load_line = bool(load_shape and load_line.startswith("{") == load_line.endswith("}"))
+    cpu_known = bool(clean and line(3).isdigit() and hw_ncpu > 0 and complete_load_line)
+    # The legacy extractor above reads ASCII digits only. A Unicode-matched
+    # shape cannot establish that its numeric values were actually read.
+    load_avg_acquired = clean and complete_load_line and load_line.isascii()
     return {
         "governor_cpu_observed": cpu_known,
         "governor_pressure_observed": clean and vm_pressure in (1,2,4),
@@ -353,6 +357,7 @@ def _collect_sysctl() -> Dict[str, Any]:
         "load_1m": load_1m,
         "load_5m": load_5m,
         "load_15m": load_15m,
+        "load_avg_acquired": load_avg_acquired,
         "free_pct": free_pct,
         "vm_pressure": vm_pressure,
         "vm_pressure_label": pressure_map.get(vm_pressure, "unknown"),
@@ -823,6 +828,7 @@ def collect_fast_telemetry(cfg: Dict[str, int], ro_conn=None) -> Dict[str, Any]:
             "load_1m": sys_m["load_1m"],
             "load_5m": sys_m["load_5m"],
             "load_15m": sys_m["load_15m"],
+            "load_avg_acquired": sys_m.get("load_avg_acquired") is True,
             "host_ticks": host_ticks,
             "per_core_ticks": core_ticks,
         },

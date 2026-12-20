@@ -2,7 +2,6 @@
 
 import html
 import json
-import math
 import os
 import shutil
 import signal
@@ -15,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 
 from sys_optimizer import VERSION
+from sys_optimizer.cpu_output import json_cpu_view as _json_cpu_view, snapshot_cpu_view as _dashboard_cpu_view
 from sys_optimizer.core import (
     DASHBOARD_HTML,
     atomic_write_text,
@@ -281,49 +281,6 @@ def render_tui(snapshot: Dict[str, Any], width: Optional[int] = None) -> str:
         pass  # TUI must never crash on the adaptive summary
     lines.append(_c("1;36", "=" * w, col_on))
     return "\n".join(lines)
-
-
-_CPU_DISPLAY_FIELDS = frozenset(("cpu_pct", "cpu_busy_pct", "busy_pct",
-                                 "user_pct", "sys_pct", "idle_pct",
-                                 "cpu_user_pct", "cpu_sys_pct", "cpu_idle_pct"))
-
-
-def _json_cpu_view(value: Any) -> Any:
-    """Reuse input until a non-finite CPU value needs a local display null."""
-    changed = None
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key in _CPU_DISPLAY_FIELDS and type(item) is float and not math.isfinite(item):
-                actual = None
-            elif isinstance(item, (dict, list, tuple)):
-                actual = _json_cpu_view(item)
-            else:
-                continue
-            if actual is not item:
-                if changed is None:
-                    changed = dict(value)
-                changed[key] = actual
-    elif isinstance(value, (list, tuple)):
-        for i, item in enumerate(value):
-            if isinstance(item, (dict, list, tuple)):
-                actual = _json_cpu_view(item)
-                if actual is not item:
-                    if changed is None:
-                        changed = list(value)
-                    changed[i] = actual
-    return value if changed is None else changed
-
-
-def _dashboard_cpu_view(snapshot: Dict[str, Any]) -> Dict[str, Any]:
-    view = snapshot
-    for key in ("cpu_usage", "processes", "top_apps"):
-        sample = snapshot.get(key)
-        display = _json_cpu_view(sample)
-        if display is not sample:
-            if view is snapshot:
-                view = dict(snapshot)
-            view[key] = display
-    return view
 
 
 def _safe_json_for_script(obj: Any) -> str:
@@ -1732,7 +1689,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     const exact = a.duplicate_stage_evidence || {};
     const receipt = exact.receipt || {};
     const reasons = {
-      no_exact_plan: "No exact copies were included in this plan.",
+      no_exact_plan: "No exact copies entered the staging plan.",
       first_evaluation: "First evaluation only; nothing moved.",
       report_only: "Report only; nothing moved.",
       safety_gate: "Staging blocked by the safety gate.",
@@ -1744,12 +1701,22 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       final_journal_unconfirmed: "Staging was observed, but the final journal is unconfirmed.",
       journal_verified: "The stage journal was verified at this evaluation."
     };
+    const observed = receipt.scan_observations || [];
+    let coverage = "Not recorded for this evaluation.";
+    if (observed.includes("home_list_unavailable")) coverage = "Not scanned: the home directory could not be listed.";
+    else if (observed.includes("walk_deadline")) coverage = "Partial: traversal stopped at its time limit.";
+    else if (observed.includes("walk_returned")) coverage = observed.includes("read_error_seen")
+      ? "Partial: some entries could not be read." : "Traversal returned; this is not proof of full coverage.";
+    if (observed.includes("walk_deadline") && observed.includes("read_error_seen")) coverage += " Some entries also could not be read.";
+    if (observed.includes("hash_unavailable")) coverage += " Some same-size files could not be checked for exact content.";
     const countBytes = (n, b) => n + (n === 1 ? " file" : " files") + " / " + Number(b).toLocaleString() + " bytes";
     const stagePanel = '<section id="exact-duplicate-stage" aria-label="Exact-duplicate cleanup evidence">' +
       kv("Exact-duplicate cleanup", exact.kind === "observed" ? reasons[receipt.reason] : "Last evaluation unavailable") +
       (exact.kind === "observed" ?
         kv("Last evaluated", new Date(receipt.epoch * 1000).toLocaleString() + " (" + exact.age + " at snapshot)") +
         kv("Evidence source", exact.origin === "current_cycle" ? "Current cycle snapshot (status record not read back)" : "Retained local record") +
+        kv("Scan scope", "Eligible, non-hidden home folders only. Direct files in the home folder, project trees and configured exclusions are outside this walk.") +
+        kv("Scan coverage", coverage) +
         kv("Exact-copy plan", countBytes(receipt.planned_files, receipt.planned_bytes)) +
         kv("Journal-verified staging", receipt.committed_files == null ? "Unconfirmed" : countBytes(receipt.committed_files, receipt.committed_bytes)) +
         (receipt.observed_uncommitted_files ? kv("Observed before journal confirmation", countBytes(receipt.observed_uncommitted_files, receipt.observed_uncommitted_bytes)) : "") +
@@ -2864,6 +2831,9 @@ def generate_dashboard_html(
             snapshot.get("perf_plus_state"),
             cfg=snapshot.get("config")),
     }
+    if "duplicate_stage_evidence" in snapshot:
+        # The raw snapshot and the rendered panel must share the same path-free projection.
+        payload["snapshot"] = dict(snapshot, duplicate_stage_evidence=payload["adaptive"]["duplicate_stage_evidence"])
     embedded_json = _safe_json_for_script(payload)
     ver = html.escape(str(snapshot.get("version") or VERSION))
     return (

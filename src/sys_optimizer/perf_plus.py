@@ -2526,7 +2526,7 @@ _PROJECT_MARKERS = (".git", "package.json", "Cargo.toml", "go.mod",
                     "pyproject.toml", "composer.json", "Gemfile")
 
 
-def _is_project_dir(path: str) -> bool:
+def _is_project_dir(path: str, onerror=None) -> bool:
     """Source/project tree: .git dir OR file (worktree), manifests,
     Xcode projects. Never scanned for duplicates."""
     for marker in _PROJECT_MARKERS:
@@ -2535,32 +2535,50 @@ def _is_project_dir(path: str) -> bool:
     try:
         return any(fn.endswith((".xcodeproj", ".xcworkspace"))
                    for fn in os.listdir(path))
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        if onerror is not None:
+            onerror(exc)
         return False
-    except OSError:
+    except OSError as exc:
+        if onerror is not None:
+            onerror(exc)
         # Unreadable directory: cannot prove it is NOT a project.
         # Treat as protected (fail-closed).
         return os.path.isdir(path)
 
 
 def scan_duplicate_candidates(home: str = HOME,
-                              deadline: Optional[float] = None
-                              ) -> List[Dict[str, Any]]:
-    """Walk non-hidden user folders; hard exclusions always."""
+                              deadline: Optional[float] = None, *,
+                              observations=None) -> List[Dict[str, Any]]:
+    """Walk existing eligible roots. Observe only events from this attempt, not paths."""
+    def note(event):
+        if observations is not None:
+            observations.add(event)
+
+    def read_error(_exc):
+        note("read_error_seen")
+
     out = []
     try:
         top_entries = sorted(os.listdir(home))
     except OSError:
+        note("home_list_unavailable")
         return out
     roots = []
     for name in top_entries:
         if name.startswith(".") or name in DUP_EXCLUDE_DIRS:
             continue
         p = os.path.join(home, name)
-        if os.path.isdir(p) and not os.path.islink(p):
+        # The same type probe as isdir(), without losing its read failure.
+        try:
+            is_dir = stat.S_ISDIR(os.stat(p).st_mode)
+        except (OSError, ValueError) as exc:
+            read_error(exc)
+            continue
+        if is_dir and not os.path.islink(p):
             roots.append(p)
     for root in roots:
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=read_error):
             dirnames[:] = [
                 d for d in dirnames
                 if not d.startswith(".")
@@ -2568,8 +2586,8 @@ def scan_duplicate_candidates(home: str = HOME,
                 and not d.endswith(".app")
                 and not d.endswith(".photoslibrary")
                 and not os.path.islink(os.path.join(dirpath, d))
-                and not _is_project_dir(os.path.join(dirpath, d))]
-            if _is_project_dir(dirpath):
+                and not _is_project_dir(os.path.join(dirpath, d), read_error)]
+            if _is_project_dir(dirpath, read_error):
                 dirnames[:] = []
                 continue
             for fn in filenames:
@@ -2581,7 +2599,8 @@ def scan_duplicate_candidates(home: str = HOME,
                 ext = os.path.splitext(fn)[1].lower()
                 try:
                     st = os.lstat(fp)
-                except OSError:
+                except OSError as exc:
+                    read_error(exc)
                     continue
                 min_b = (DUP_IMAGE_MIN_BYTES if ext in DUP_IMAGE_EXTS
                          else DUP_MIN_BYTES)
@@ -2592,11 +2611,13 @@ def scan_duplicate_candidates(home: str = HOME,
                             "is_image": ext in DUP_IMAGE_EXTS,
                             "rank": _dup_folder_rank(fp, home)})
             if deadline and time.monotonic() > deadline:
+                note("walk_deadline")
                 return out
+    note("walk_returned")
     return out
 
 
-def find_exact_duplicates(candidates, hash_fn=None):
+def find_exact_duplicates(candidates, hash_fn=None, *, observations=None):
     """Group by size first (cheap), SHA-256 only size-collisions."""
     hash_fn = hash_fn or _sha256_file
     by_size: Dict[int, list] = {}
@@ -2611,6 +2632,8 @@ def find_exact_duplicates(candidates, hash_fn=None):
             digest = hash_fn(r["path"])
             if digest:
                 by_hash.setdefault(digest, []).append(r)
+            elif observations is not None:
+                observations.add("hash_unavailable")
         for digest, dup_rows in by_hash.items():
             if len(dup_rows) >= 2:
                 groups.append({"sha256": digest, "size_bytes": size,
@@ -3246,10 +3269,12 @@ def dup_clean_cycle(now: Optional[float] = None, cfg: Optional[Dict] = None,
         return {"ran": False, "reason": "not_due", "actions": [],
                 "next_due_epoch": int(last + DUP_INTERVAL_SEC)}
     deadline = time.monotonic() + DUP_SCAN_BUDGET_SEC
+    # Observational only: never used for cadence, planning or staging decisions.
+    scan_notes = {"walk_not_recorded"} if scan_fn else set()
     candidates = (scan_fn(home=home, deadline=deadline) if scan_fn
-                  else scan_duplicate_candidates(home=home,
-                                                 deadline=deadline))
-    groups = find_exact_duplicates(candidates, hash_fn=hash_fn)
+                  else scan_duplicate_candidates(home=home, deadline=deadline,
+                                                 observations=scan_notes))
+    groups = find_exact_duplicates(candidates, hash_fn=hash_fn, observations=scan_notes)
     _keep, exact_remove = plan_exact_dup_removal(groups)
     removed_paths = {r["path"] for r in exact_remove}
     images = [c for c in candidates
@@ -3302,7 +3327,7 @@ def dup_clean_cycle(now: Optional[float] = None, cfg: Optional[Dict] = None,
     result = {"ran": True, "report_only": report_only, "cleanup_policy":latest,
               "similar_groups": similar_groups,
               "similar_report_only": True,
-              "candidates": len(candidates),
+              "candidates": len(candidates), "scan_observations": sorted(scan_notes),
               "exact_groups": len(groups),
               "exact_remove": exact_remove, "exact_bytes": exact_bytes,
               "image_remove": img_report, "image_bytes": img_bytes,

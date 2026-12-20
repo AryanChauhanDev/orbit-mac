@@ -1889,7 +1889,10 @@ def _print_section_text(mode: str, snapshot: Dict[str, Any], extra: Dict[str, An
         elif cu.get("baseline_status") == "timestamp_unverified":
             source += "; CPU timestamp unavailable"
         print(f"CPU Total : busy={cpu_display(cu.get('busy_pct'))} user={cpu_display(cu.get('user_pct'))} sys={cpu_display(cu.get('sys_pct'))} idle={cpu_display(cu.get('idle_pct'))} (source={source})")
-        load = ", ".join(cpu_display(tel["cpu"].get(k), 2, "") for k in ("load_1m", "load_5m", "load_15m"))
+        from sys_optimizer.cpu_output import LOAD_AVERAGE_FIELDS, load_average_view
+
+        display_cpu = load_average_view(tel["cpu"])
+        load = ", ".join(cpu_display(display_cpu.get(k), 2, "") for k in LOAD_AVERAGE_FIELDS)
         print(f"Load Avg  : {load} ({tel['cpu']['p_cores']}P + {tel['cpu']['e_cores']}E)")
         cores = []
         for c in cu.get("cores") or []:
@@ -2789,7 +2792,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                 if snap.get("plugins", {}).get("error"):
                     exit_code = 1
 
-            if opts["json"]:
+            if opts["json"] and mode == "performance":
+                from sys_optimizer.cpu_output import performance_json_view
+
+                # Build the entire strict document before printing. An invalid field
+                # outside the CPU display surface is an error, not data to discard.
+                try:
+                    payload = json.dumps(performance_json_view(snap), indent=2, allow_nan=False)
+                except (TypeError, ValueError, RecursionError, OverflowError):
+                    sys.stderr.write("sys-auto-optimize: performance snapshot is not valid JSON.\n")
+                    return 2
+                print(payload)
+            elif opts["json"]:
                 print(json.dumps(snap, indent=2))
             elif mode in ("status", "json"):
                 _print_status_text(snap)
