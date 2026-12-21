@@ -584,6 +584,18 @@ else
   echo "Preserved existing config: $CONF_FILE"
 fi
 
+# Initialize the read-only dashboard's database only for an empty install.
+# Existing databases belong to the user and the normal writer owns migrations.
+if [[ ! -e "$OPT_SHARE/history.db" && ! -L "$OPT_SHARE/history.db" ]]; then
+  "$VENV_DIR/bin/python3" -I -B - "$LOCAL_LIB" "$OPT_SHARE/history.db" <<'ORBIT_DB'
+import os, sys
+os.umask(0o077)
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from sys_optimizer import core
+core.close_writer_db(core.open_writer_db(sys.argv[2]))
+ORBIT_DB
+fi
+
 # Render LaunchAgent plist from template
 USER_NAME="${USER:-$(id -un)}"
 sed -e "s|__HOME__|$HOME|g" -e "s|__USER__|$USER_NAME|g" \

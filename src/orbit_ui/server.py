@@ -287,7 +287,12 @@ def collect_live_snapshot(db_path: str = DB_PATH, emergency_file: str = EMERGENC
         app_d = f_app.result()
         la_d = f_la.result()
 
-    db_sum = query_db_summary(db_path)
+    try:
+        db_sum = query_db_summary(db_path)
+    except sqlite3.Error:
+        # Live observations remain usable while the history writer starts.
+        # Omit all history-derived counters instead of substituting zero.
+        db_sum = {"availability": "unavailable"}
     now = int(time.time())
     last_ep = db_sum.get("last_telemetry_epoch")
     next_tick_sec = None
@@ -708,6 +713,8 @@ def create_server(
                 force_q = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
                 try:
                     self._send_json(200, _get_history_swr(rng, force=force_q))
+                except sqlite3.Error:
+                    self._send_json(503, {"ok": False, "error": "SQLite history unavailable"})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
                 return

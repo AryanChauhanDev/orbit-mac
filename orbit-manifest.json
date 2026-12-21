@@ -8,12 +8,12 @@
     "config/sys-optimizer.conf.example": "2c640854cc890ab115936af5513be5c77d0383ecbac22fed99df70fda762f2ce",
     "launchd/com.user.sys-optimizer.plist.template": "83ff40d1529057623341fc66c3f782d1e80210bed2d369c477b1c4ea4ea754ef",
     "launchd/com.user.sys-optimizer.watchdog.plist.template": "1902b764d4b6cefc221f2ebad44e07294913c194f6359ba91688d79e0b049016",
-    "scripts/install.sh": "97f9606e099f8ea153cc01d352e3828c6d34092eed0690b8ef9cf430fc1fce8e",
+    "scripts/install.sh": "cd86ee99ec3b7c108f98927ee6bb8d769757dbb5ccb60ed6d029aba8ca11274d",
     "scripts/quick-install.sh": "be42859efe1d2a00be4ea8c0ebc4bd71009380a30bad5413f5bade3f8e4caa02",
     "scripts/uninstall.sh": "bcdef42eae995e5ab640d68efd7bce006e175a8667a6af0ef524b0a4f1d8ccab",
     "scripts/verify-release.py": "63a146eca45aab4d77945a74027f541c05518162baf24b8153a02b7253d641fa",
-    "src/orbit_ui/index.html": "3627f7c2d5817b480b6c6df48b3782194870ed186df596d2ca2a3f6c1bc0b954",
-    "src/orbit_ui/server.py": "00f2665855a41a2142f25efe9f407ba892ce5527908cf3c027e0fe70fc296ab9",
+    "src/orbit_ui/index.html": "f0a5db19c12eeeb138c654bd67473c1892e9eb41867bed4f2a77243f9658bbb9",
+    "src/orbit_ui/server.py": "9c216029bf49747f2df476cb5ad6d1af91d706e8e1452cfc5f22975e9c5fe85f",
     "src/sys_optimizer/__init__.py": "572b147071e058c11400a72b4b0b38e599dc2f3de29026623f5fd8bc73003700",
     "src/sys_optimizer/__main__.py": "251fbaa4f3fe8dbdd6a20dd97e86b05c27f0a30f30a88eb945735dd8ef3530c9",
     "src/sys_optimizer/approvals.py": "fe25db023a1d44e306e7ebcb94fd46faedfa9a5041fcc1bd80b7db463c225dc2",
@@ -46,6 +46,6 @@
     "src/sys_optimizer/timeline.py": "1f778d3c407442dec704dffec3563335f9fa7621f0f23b90f39e7817ed1ad34e",
     "src/sys_optimizer/twin.py": "494eb72b9d4e680979cfc9837845c47b566445e5acc839b4e764fb4c4020189f"
   },
-  "sha256": "0ffd449a82d73a956ec4a70b5447e91faeced0eac3ca9d09b2f834148c9f2c25",
-  "signature_hex": "a27b0837adb13e05514faf26058a2c69a1e2da3b7ae28011a302beea2868b8dbe5c0e0c657ae8b081bd0165d3f41b5c5f1e987e048362f81e6a4d59fb787e40e"
+  "sha256": "8c0c73bd20ce44814685d1f2283175a4adcde999a2b9143f1ad3bea00f31e345",
+  "signature_hex": "5e8d30d1400a024737eac62ebb4f56521594f650eb8c28be9c78c65c1aaf6ae034a6f8a74fddec2c15de057754614cbaa8f1c7d19799f0f7dbeec04233877403"
 }

@@ -425,6 +425,21 @@ class InstallRollbackTest(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("verification failed", r.stdout + r.stderr)
 
+    def test_fresh_install_provides_empty_readable_history(self):
+        import sqlite3
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as home:
+            result = run_script("install.sh", home, "--no-launchd")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            db = Path(home) / ".local/share/sys-optimizer/history.db"
+            self.assertEqual(db.stat().st_mode & 0o077, 0)
+            conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
+            try:
+                self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+                self.assertEqual(conn.execute("SELECT count(*) FROM telemetry_samples").fetchone(), (0,))
+            finally:
+                conn.close()
+
     def test_install_dry_run_writes_nothing(self):
         with tempfile.TemporaryDirectory() as home:
             r = run_script("install.sh", home, "--dry-run")

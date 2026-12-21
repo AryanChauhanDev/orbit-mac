@@ -50,6 +50,20 @@ class TestOrbitUIAndGates(unittest.TestCase):
         self.th.join(timeout=3.0)
         shutil.rmtree(self.td, ignore_errors=True)
 
+    def test_missing_history_preserves_live_snapshot_without_inventing_counts(self):
+        os.unlink(self.db_path)
+        with urllib.request.urlopen(self.base + "/api/snapshot?force=1", timeout=25) as response:
+            snap = json.load(response)
+        self.assertEqual(snap["db"], {"availability": "unavailable"})
+        self.assertIn("governor", snap)
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(self.base + "/api/history", timeout=10)
+        self.assertEqual(err.exception.code, 503)
+        self.assertFalse(os.path.exists(self.db_path))
+        core.close_writer_db(core.open_writer_db(self.db_path))
+        with urllib.request.urlopen(self.base + "/api/history", timeout=10) as response:
+            self.assertEqual(json.load(response)["telemetry"], [])
+
     def test_01_readonly_sqlite_enforcement(self):
         conn = server.open_ro_db(self.db_path)
         try:
