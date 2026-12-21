@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -536,6 +537,21 @@ def toggle_emergency_pause(emergency_file: str = EMERGENCY_FILE) -> Dict[str, An
     return set_emergency_pause(not paused, emergency_file)
 
 
+def read_live_sample() -> Dict[str, Any]:
+    endpoint = os.path.join(HOME, ".orbit-live", "metrics.sock")
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(0.2)
+            client.connect(endpoint)
+            with client.makefile("rb") as stream:
+                row = json.loads(stream.readline(16384))
+        if isinstance(row, dict) and 0 <= time.time() - row["at"] <= 3:
+            return row
+    except (OSError, KeyError, ValueError, TypeError):
+        pass
+    return {"available": False}
+
+
 def create_server(
     host: str = "127.0.0.1",
     port: int = 47821,
@@ -686,6 +702,12 @@ def create_server(
                     self._send_bytes(200, "text/html; charset=utf-8", html.encode("utf-8"))
                 except OSError as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
+                return
+            if path == "/api/live":
+                if not self._check_token():
+                    self._send_json(403, {"ok": False})
+                    return
+                self._send_json(200, read_live_sample())
                 return
             if path == "/api/snapshot":
                 try:

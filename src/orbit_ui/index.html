@@ -136,6 +136,17 @@
   code.cmd { font-family: var(--font-mono); font-size: 11px; background: var(--surface-2); border: 1px solid var(--border); padding: 2px 6px; border-radius: 6px; cursor: pointer; }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; }
   .kind { font-size: 10px; font-family: var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; }
+  .live-panel{margin-bottom:18px}
+  .live-panel .card-hdr{flex-wrap:wrap;gap:8px}
+  .live-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0}
+  .live-grid>div{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+  .live-grid b,.live-grid strong{display:block;color:var(--text);margin-top:4px;font-variant-numeric:tabular-nums}
+  .live-grid strong{font-size:clamp(15px,2vw,24px)}
+  .live-grid canvas{width:100%;height:42px;display:block;margin-top:8px}
+  .live-panel details{margin:12px 0;font-size:13px}
+  .live-panel summary{cursor:pointer}
+  #live-health,#live-actions{margin-top:6px;overflow-wrap:anywhere}
+  @media(max-width:760px){.live-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -167,6 +178,16 @@
     <button class="btn btn-warn" id="btn-resume-banner">Resume Now</button>
   </div>
 
+  <section class="card live-panel" aria-label="Live activity">
+    <div class="card-hdr"><span class="card-title">Live activity</span><span class="mono" id="live-time">Waiting for monitor</span></div>
+    <div id="live-content" hidden>
+      <div class="live-grid" id="live-tiles"></div>
+      <div class="live-grid" id="live-detail"></div>
+      <details><summary id="live-processes">Process activity</summary><p id="live-pids" class="mono"></p></details>
+      <div id="live-health" class="sub mono"></div>
+      <div id="live-actions" class="sub"></div>
+    </div>
+  </section>
   <!-- Row 1: Hero Bento Grid -->
   <section class="grid-4">
     <!-- Card 1: Governor & Self-Budget -->
@@ -969,6 +990,87 @@ document.addEventListener("keydown", ev => {
   else if (ev.key === "d" || ev.key === "D") { runDoctorDrawer(); }
   else if (ev.key === "?") { document.getElementById("btn-help").click(); }
 });
+
+(() => {
+  const el = id => document.getElementById(id);
+  const fmt = (v, unit, scale=1) => Number.isFinite(v) ? (v/scale).toFixed(1)+unit : "Unavailable";
+  const gib = 1024**3, mib = 1024**2;
+  const metrics = [["CPU","cpu","%",1],["RAM · non-free","nonfree"," GiB",gib],
+                   ["Network · en* in","rx"," KiB/s",1024],["Monitor CPU","self_cpu","%",1]];
+  const series = metrics.map(([label,key,unit,scale]) => {
+    const card=document.createElement("div"), title=document.createElement("div");
+    title.textContent=label;
+    const value=document.createElement("strong"), chart=document.createElement("canvas");
+    chart.width=420; chart.height=64; chart.setAttribute("aria-label",label+" recent samples");
+    card.append(title,value,chart); el("live-tiles").append(card);
+    return {key,unit,scale,value,chart,points:[]};
+  });
+  let last=0, pending=false;
+  function render(r) {
+    const age=Date.now()/1000-r.at;
+    if(!r.available || !Number.isFinite(age) || age<0 || age>3) throw Error("stale");
+    el("live-content").hidden=false;
+    el("live-time").textContent=new Date(r.at*1000).toLocaleTimeString()+" · "+age.toFixed(1)+" s ago";
+    if(last===r.at) return;
+    for(const {key,unit,scale,value,chart,points} of series){
+      if(r.gap || r.at-last>3 || r.at<last) points.length=0;
+      points.push(r[key]); if(points.length>60) points.shift();
+      value.textContent=fmt(r[key],unit,scale);
+      const ctx=chart.getContext("2d"), max=Math.max(1,...points.filter(Number.isFinite));
+      ctx.clearRect(0,0,420,64); ctx.beginPath();
+      ctx.strokeStyle=getComputedStyle(document.body).getPropertyValue("--emerald"); ctx.lineWidth=3;
+      let move=true;
+      points.forEach((v,i)=>{
+        if(!Number.isFinite(v)){move=true;return;}
+        const x=418-(points.length-1-i)*7,y=61-57*v/max;
+        if(move) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+        move=false;
+      });
+      ctx.stroke();
+    }
+    last=r.at;
+    const ageSlow=Date.now()/1000-r.sensors.at;
+    const s=ageSlow>=0&&ageSlow<=r.probe_seconds+5?r.sensors:{};
+    const details=[
+      ["Memory pressure", r.pressure],["Compressed",fmt(r.compressed," GiB",gib)],
+      ["Swap",fmt(r.swap," GiB",gib)],["Network out",fmt(r.tx," KiB/s",1024)],
+      ["Free disk",fmt(r.free," GiB",gib)],["Disk read / write",fmt(s.read_s," MiB/s",mib)+" / "+fmt(s.write_s," MiB/s",mib)],
+      ["GPU",fmt(s.gpu,"%")],["Thermal pressure",s.thermal_state_label],
+      ["Battery",fmt(s.battery,"%")+(s.external===true?" · AC":s.external===false?" · battery":"")],
+      ["System load",fmt(s.system_w," W")],["Temperature",null],["Sampler delay",fmt(r.lag_ms," ms")],
+      ["Monitor RSS",fmt(r.self_rss," MiB",mib)],["Monitor power · est.",fmt(r.self_nj_s," mW",1e6)]
+    ];
+    el("live-detail").replaceChildren(...details.map(([name,val])=>{
+      const item=document.createElement("div"), v=document.createElement("b");
+      v.textContent=val??"Unavailable"; item.append(name,v); return item;
+    }));
+    el("live-processes").textContent="Top CPU · "+r.visible+" of "+(r.listed??"?")+" processes readable";
+    el("live-pids").textContent=r.top.map(([v,p])=>"PID "+p+" · "+fmt(v,"%")).join("   /   ");
+    el("live-health").textContent="Trends · last "+series[0].points.length+" samples, independent scales. Device sensors · "+
+      (s.at?Math.round(ageSlow)+" s old":"unavailable")+" · probe interval "+r.probe_seconds+" s";
+    const action=r.events.at(-1);
+    el("live-actions").textContent=!r.journal_ok?"Sensor scheduling paused · unable to save measurements":
+      r.paused?"Optimization paused":action?
+      "Sensor scheduling · "+action.result+" · "+new Date(action.at*1000).toLocaleString()+
+      (action.cpu_after!=null?" · CPU with probes "+fmt(action.cpu_before,"%")+" → "+fmt(action.cpu_after,"%"):""):
+      "Sensor scheduling · monitoring overhead";
+  }
+  async function update(){
+    if(document.hidden || pending) return;
+    pending=true;
+    const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),900);
+    try{
+      const reply=await fetch("/api/live",{headers:{"X-Orbit-Token":ORBIT_TOKEN},signal:controller.signal});
+      if(!reply.ok) throw Error("offline");
+      render(await reply.json());
+    }catch{
+      el("live-content").hidden=true;
+      el("live-time").textContent="Unavailable · no fresh sample";
+    }finally{clearTimeout(timeout);pending=false;}
+  }
+  document.addEventListener("visibilitychange",update);
+  update(); setInterval(update,1000);
+})();
 
 // Init theme & load
 const savedTheme = localStorage.getItem("orbit-theme") || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
