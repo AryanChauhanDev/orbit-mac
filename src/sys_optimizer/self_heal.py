@@ -21,7 +21,7 @@ from sys_optimizer.core import (
 )
 from sys_optimizer.dev_env import get_launchagent_status, perform_colima_idle_check
 from sys_optimizer.resources import perform_orphan_sweep
-from sys_optimizer.storage import is_path_in_use_or_socket, perform_heavy_cleanup, scan_dir_stats
+from sys_optimizer.storage import _rotate_owned_log, is_path_in_use_or_socket, perform_heavy_cleanup, scan_dir_stats
 
 CLASS_A_RULES = (
     "stale_colima_artifacts",
@@ -441,6 +441,7 @@ def run_self_heal(
     conn=None,
     dry_run: bool = False,
     rule_filter: Optional[str] = None,
+    *, confirm_orphans: bool = False,
 ) -> Dict[str, Any]:
     """Execute Class A allowlisted reversible rules, queue Class B proposals, and block Class C."""
     now = int(time.time())
@@ -500,12 +501,14 @@ def run_self_heal(
                 results.append({"rule": rule, "risk_class": "A", "status": "noop", "detail": "Colima state clean"})
 
         elif rule == "stale_lima_tmp":
-            rc_c, _, _ = run_cmd([os.path.join(LOCAL_BIN, "colima"), "status"], timeout=3.0)
-            colima_up = rc_c == 0
-            lima_up = run_cmd(["pgrep", "-x", "limactl"], timeout=2.0)[0] == 0
-            qemu_up = run_cmd(["pgrep", "-x", "qemu-system-aarch64"], timeout=2.0)[0] == 0
+            from sys_optimizer.storage import _lima_cleanup_allowed
+
+            if not _lima_cleanup_allowed():
+                results.append({"rule": rule, "risk_class": "A", "status": "skipped",
+                                "detail": "Cannot verify VM inactivity"})
+                continue
             found: List[str] = []
-            if not colima_up and not lima_up and not qemu_up and os.path.isdir("/private/tmp"):
+            if os.path.isdir("/private/tmp"):
                 uid = os.getuid()
                 for entry in os.scandir("/private/tmp"):
                     if entry.is_symlink() or not entry.name.startswith("lima-psl-127.0.0.1-53-"):
@@ -531,6 +534,9 @@ def run_self_heal(
                     gate_skipped = 0
                     for p in found:
                         sz = scan_dir_stats(p)["disk_bytes"]
+                        if not _lima_cleanup_allowed():
+                            gate_skipped += 1
+                            continue
                         ok, _reason = _gated_remove(p, is_dir=os.path.isdir(p), now=now)
                         if ok:
                             reclaimed += sz
@@ -650,28 +656,24 @@ def run_self_heal(
                     pre = capture_effect_metrics(telemetry=telemetry)
                     t0 = time.monotonic()
                     saved_total = 0
+                    rotated = []
                     for fp in oversized:
-                        # Gate-exempt: in-place tail truncation
-                        # preserving the active inode, not a removal
-                        # (open/recent by design; see storage.py).
-                        sz = os.stat(fp).st_size
-                        keep = 2097152
-                        with open(fp, "r+b") as f:
-                            f.seek(-keep, os.SEEK_END)
-                            data = f.read(keep)
-                            f.seek(0)
-                            f.write(data)
-                            f.truncate()
-                            f.flush()
-                        saved_total += sz - keep
+                        outcome = _rotate_owned_log(fp, 10485760, 2097152)
+                        if outcome["rotated"]:
+                            rotated.append(fp)
+                            saved_total += outcome["bytes_reclaimed"]
+                    if not rotated:
+                        results.append({"rule": rule, "risk_class": "A", "status": "skipped",
+                                        "detail": "No verified log rotations"})
+                        continue
                     el_ms = (time.monotonic() - t0) * 1000.0
                     results.append(
-                        {"rule": rule, "risk_class": "A", "status": "applied", "detail": f"Rotated {len(oversized)} pglog(s) in-place"}
+                        {"rule": rule, "risk_class": "A", "status": "applied", "detail": f"Rotated {len(rotated)} of {len(oversized)} pglog(s) in-place"}
                     )
                     actions_tags.append("pglog_rotated")
                     if conn is not None:
                         record_cleanup_event(
-                            conn, "self_heal", rule, "pglog_inplace_tail", target=";".join(oversized), bytes_reclaimed=saved_total, status="applied", epoch=now
+                            conn, "self_heal", rule, "pglog_inplace_tail", target=";".join(rotated), bytes_reclaimed=saved_total, status="applied", epoch=now
                         )
                         post = capture_effect_metrics(refresh_telemetry=True, cfg=cfg)
                         if record_effectiveness(conn, rule, "pglog_inplace_tail", pre, post, el_ms, bytes_reclaimed=saved_total, epoch=now):
@@ -682,16 +684,19 @@ def run_self_heal(
         elif rule == "orphan_process_sweep":
             pre = capture_effect_metrics(telemetry=telemetry, reclaimable_bytes=0) if not dry_run else {}
             t0 = time.monotonic()
-            ores = perform_orphan_sweep(cfg, dry_run=dry_run)
+            approved = confirm_orphans is True and rule_filter == rule and not dry_run
+            ores = perform_orphan_sweep(cfg, dry_run=not approved)
             if ores["candidates"]:
-                status = "dry_run" if dry_run else "applied"
+                status = ("dry_run" if dry_run else "approval_required" if not approved
+                          else "applied" if ores.get("killed") else "unverified" if ores.get("signaled")
+                          else "skipped")
                 detail = "; ".join(ores["messages"] or ores["actions"])
                 results.append({"rule": rule, "risk_class": "A", "status": status, "detail": detail})
                 actions_tags.extend(ores["actions"])
                 if not dry_run and conn is not None and ores["actions"]:
                     el_ms = (time.monotonic() - t0) * 1000.0
                     act = ",".join(ores["actions"])
-                    record_cleanup_event(conn, "self_heal", rule, act, status="applied", epoch=now)
+                    record_cleanup_event(conn, "self_heal", rule, act, status=status, epoch=now)
                     post = capture_effect_metrics(refresh_telemetry=True, cfg=cfg, reclaimable_bytes=0)
                     if record_effectiveness(conn, rule, act, pre, post, el_ms, bytes_reclaimed=0, epoch=now):
                         effectiveness_records += 1

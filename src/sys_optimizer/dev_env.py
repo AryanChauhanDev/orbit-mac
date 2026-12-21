@@ -352,6 +352,12 @@ def _release_colima_lock(fd: Optional[int]) -> None:
         pass
 
 
+def _confirmed_stopped(rc: int, out: str, err: str) -> bool:
+    """A failed probe alone cannot distinguish a stopped VM from a timeout."""
+    text = ((out or "") + "\n" + (err or "")).strip()
+    return rc == 1 and bool(re.fullmatch(r"(?:FATA\[\d+\]\s+)?colima is not running", text))
+
+
 def perform_colima_idle_check(
     cfg: Dict[str, int],
     power: Dict[str, Any],
@@ -375,6 +381,11 @@ def perform_colima_idle_check(
     actions: List[str] = []
     messages: List[str] = []
 
+    if (not colima.get("governor_tracked_commands_observed")
+            or any(os.environ.get(k) for k in ("COLIMA_HOME", "LIMA_HOME", "COLIMA_PROFILE"))
+            or (colima["running"] and colima.get("governor_colima_observation") != "reported_running")):
+        return {"colima": colima, "actions": [], "messages": ["Colima target or activity unverified"]}
+
     if not colima["running"]:
         has_artifacts = (
             os.path.exists(COLIMA_PID)
@@ -393,8 +404,8 @@ def perform_colima_idle_check(
         lfd = _acquire_colima_lock(2.0)
         if lfd is not None:
             try:
-                rc_c, _, _ = run_cmd([COLIMA_BIN, "status"], timeout=4.0)
-                if rc_c != 0:
+                status = run_cmd([COLIMA_BIN, "status"], timeout=4.0)
+                if _confirmed_stopped(*status) and not colima["active_docker_cmds"]:
                     cleaned = False
                     wp = read_epoch(COLIMA_PID)
                     if _is_watcher_alive(wp):
@@ -454,7 +465,9 @@ def perform_colima_idle_check(
         try:
             rc_c, _, _ = run_cmd([COLIMA_BIN, "status"], timeout=4.0)
             if rc_c == 0:
-                cmd_res = has_active_docker_cmds(cleanup_dead=True)
+                cmd_res = has_active_docker_cmds(cleanup_dead=False)
+                if not cmd_res.get("count_observed"):
+                    return {"colima": colima, "actions": [], "messages": ["Docker activity unverified"]}
                 if cmd_res["active_count"] > 0:
                     try:
                         atomic_write_text(COLIMA_STAMP, f"{now}\n", mode=0o644)
@@ -468,11 +481,15 @@ def perform_colima_idle_check(
                         except OSError:
                             pass
                     elif (now - last_epoch) >= colima["idle_limit"]:
-                        rc_ps, out_ps, _ = run_cmd([REAL_DOCKER, "ps", "-q"], timeout=4.0)
-                        if rc_ps == 0 and not (out_ps or "").strip():
-                            run_cmd([COLIMA_BIN, "stop"], timeout=20.0)
-                            rc_after, _, _ = run_cmd([COLIMA_BIN, "status"], timeout=4.0)
-                            if rc_after != 0:
+                        rc_ps, out_ps, err_ps = run_cmd([REAL_DOCKER, "--context", "colima", "ps", "-q"], timeout=4.0)
+                        if rc_ps == 0 and not (out_ps or "").strip() and not (err_ps or "").strip():
+                            rc_stop, _, _ = run_cmd([COLIMA_BIN, "stop"], timeout=20.0)
+                            after = run_cmd([COLIMA_BIN, "status"], timeout=4.0)
+                            if rc_stop != 0 or not _confirmed_stopped(*after):
+                                messages.append("Colima stop unconfirmed. Tracking files preserved.")
+                                colima["governor_colima_observation"] = "unverified"
+                            else:
+                                colima["governor_colima_observation"] = "reported_stopped"
                                 wp = read_epoch(COLIMA_PID)
                                 if _is_watcher_alive(wp):
                                     ok, reason = _gate_kill_watcher(wp)

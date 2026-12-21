@@ -24,9 +24,11 @@ from sys_optimizer.telemetry import (
 )
 
 _ORPHAN_PROTECTED_RE = re.compile(
-    r"(Postgres\.app|Antigravity\.app|Grok Build\.app|Cursor|Safari\.app|/colima(\s|$)|/limactl(\s|$)|/postgres(\s|$))"
+    r"(?:Postgres|Antigravity|Grok Build|Cursor|Safari)\.app|/colima(\s|$)|/limactl(\s|$)|"
+    r"/postgres(\s|$)|codex|chatgpt|^/(?:System|usr|bin|sbin|Library/Apple)/",
+    re.IGNORECASE,
 )
-_ORPHAN_TARGET_RE = re.compile(r"(chrome-headless-shell|wan-venv/bin/ffmpeg)")
+_ORPHAN_TARGET_RE = re.compile(r"^(?:/[^/\s]+)*/(?:chrome-headless-shell|wan-venv/bin/ffmpeg)(?:\s|$)")
 _CPU_CENSUS_ETIME_RE = re.compile(r"(?:(?:[0-9]+-)?[0-9]+:)?[0-5]?[0-9]:[0-5]?[0-9]")
 
 
@@ -714,7 +716,8 @@ def find_orphan_candidates(
     min_etime: int = 1800,
 ) -> List[Dict[str, Any]]:
     """Find strictly allowlisted orphan processes matching v1 safety rules."""
-    if raw_procs is None:
+    live = raw_procs is None
+    if live:
         rc, out, _ = run_cmd(
             ["ps", "-axo", "pid=,ppid=,pcpu=,etime=,command="], timeout=3.0
         )
@@ -751,15 +754,15 @@ def find_orphan_candidates(
         cmd = p["comm"]
         if _ORPHAN_PROTECTED_RE.search(cmd):
             continue
-        if _ORPHAN_TARGET_RE.search(cmd):
-            matches.append(
-                {
-                    "pid": pid,
-                    "etime_seconds": p["etime_seconds"],
-                    "cpu_pct": p["cpu_pct"],
-                    "command": cmd,
-                }
-            )
+        if _ORPHAN_TARGET_RE.search(cmd) and math.isfinite(p["cpu_pct"]):
+            candidate = dict(pid=pid, etime_seconds=p["etime_seconds"],
+                             cpu_pct=p["cpu_pct"], command=cmd)
+            if live:
+                ticks = (get_proc_rusage(pid) or {}).get("proc_start_abstime")
+                if not ticks:
+                    continue
+                candidate["start_ticks"] = ticks
+            matches.append(candidate)
     return matches
 
 
@@ -797,7 +800,11 @@ def _revalidate_orphan_identity(cand: Dict[str, Any], min_etime: int) -> Tuple[b
         return False, "protected_process"
     if not _ORPHAN_TARGET_RE.search(cur_cmd):
         return False, "identity_not_allowlisted"
-    if cur_etime < min_etime or cur_cpu >= 1.0:
+    if "start_ticks" in cand:
+        start = (get_proc_rusage(pid) or {}).get("proc_start_abstime")
+        if not start or cand["start_ticks"] != start:
+            return False, "identity_start_changed"
+    if not math.isfinite(cur_cpu) or cur_etime < min_etime or cur_cpu >= 1.0:
         return False, "identity_no_longer_idle"
     return True, None
 

@@ -729,7 +729,7 @@ def print_help() -> None:
         """sys-auto-optimize (sysopt / orbit v3) — macOS Apple Silicon Intelligence & Self-Healing Platform
 
 Usage:
-  sysopt                          Run background telemetry, Colima guard, orphan sweep,
+  sysopt                          Run background telemetry, Colima guard, orphan preview,
                                   pressure alerts, SQLite snapshot, gated 6h cleanup, and
                                   throttled (15 min) dashboard.html regeneration
   sysopt --status                 Read-only summary with Health Score, coalitions & logs
@@ -796,7 +796,8 @@ Forecasting, Twin, Governor, Operations & Copilot:
   sysopt --ask "Q"                Ask Copilot directly (read-only, zero external calls)
 
 Self-Healing & Backup:
-  sysopt --self-heal [--rule ID]  Run Class A reversible rules & queue Class B approvals (--dry-run)
+  sysopt --self-heal [--rule ID]  Run Class A rules and queue Class B approvals (--dry-run)
+  sysopt --self-heal --rule orphan_process_sweep --confirm  Signal rechecked idle orphans
   sysopt --backup [--reason TXT]  Create SHA-256 verified snapshot of optimizer, wrappers & shell configs
   sysopt --rollback [ID]          Verify SHA-256 manifest & restore snapshot (supports --dry-run)
   sysopt --help, -h               Show this help message"""
@@ -3148,7 +3149,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if mode == "self_heal":
             from sys_optimizer.self_heal import run_self_heal
 
-            sh_res = run_self_heal(cfg, tel, conn=conn, dry_run=False, rule_filter=opts["rule"])
+            sh_res = run_self_heal(cfg, tel, conn=conn, dry_run=False, rule_filter=opts["rule"],
+                                   confirm_orphans=opts.get("confirm") is True)
             if not sh_res["ok"]:
                 sys.stderr.write(sh_res["error"] + "\n")
                 return 2
@@ -3238,7 +3240,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             telemetry_valid=tel_valid,
         )
         if not _paused and adm_orp["decision"] == "admit":
-            orp_res = perform_orphan_sweep(cfg, snap["processes"], dry_run=False)
+            orp_res = perform_orphan_sweep(cfg, snap["processes"], dry_run=True)
+            if orp_res.get("candidates"):
+                actions.append(f"orphan_preview:{len(orp_res['candidates'])}")
             actions.extend(orp_res["actions"])
         elif not _paused:
             actions.append(f"defer_orphan_sweep:{gov_step['state']}")

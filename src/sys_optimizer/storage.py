@@ -445,8 +445,18 @@ def is_path_in_use_or_socket(entry: str) -> bool:
 
 
 def _is_process_running(name: str) -> bool:
-    rc, _, _ = run_cmd(["pgrep", "-x", name], timeout=2.0)
-    return rc == 0
+    # Only an unambiguous "no matches" permits cleanup.
+    rc, out, err = run_cmd(["pgrep", "-x", name], timeout=2.0)
+    return rc != 1 or bool((out or "").strip() or (err or "").strip())
+
+
+def _lima_cleanup_allowed() -> bool:
+    from sys_optimizer.dev_env import COLIMA_BIN, _confirmed_stopped
+    if any(os.environ.get(key) for key in ("COLIMA_HOME", "LIMA_HOME", "COLIMA_PROFILE")):
+        return False
+    return (_confirmed_stopped(*run_cmd([COLIMA_BIN, "status"], timeout=3.0))
+            and not _is_process_running("limactl")
+            and not _is_process_running("qemu-system-aarch64"))
 
 
 def _batch_open_paths(paths: List[str]) -> Optional[Set[str]]:
@@ -539,8 +549,12 @@ def _gate_tree_reason(path: str, now: float) -> Optional[str]:
                     st = os.lstat(os.path.join(root, name))
                 except OSError:
                     return "tree_stat_failed"
+                if st.st_uid != os.getuid():
+                    return "tree_owner_mismatch"
                 if stat.S_ISLNK(st.st_mode):
-                    continue  # rmtree unlinks the link itself, never follows it
+                    return "tree_contains_symlink"
+                if stat.S_ISREG(st.st_mode) and st.st_nlink != 1:
+                    return "tree_contains_multilink"
                 if stat.S_ISSOCK(st.st_mode):
                     return "tree_contains_socket"
                 if now - st.st_mtime < _GATE_RECENT_SEC:
@@ -638,9 +652,18 @@ def _gated_remove(path: str, is_dir: bool = False, **gate_kw: Any) -> Tuple[bool
     if not _cp.mutation_allowed():
         return False, "automatic_cleanup_opt_out"
     try:
+        current = os.lstat(path)
+        identity = (current.st_dev, current.st_ino, current.st_mode,
+                    current.st_size, current.st_mtime_ns)
+        if gate.get("file_identity") != identity or current.st_uid != os.getuid():
+            return False, "identity_changed"
         if is_dir:
+            if not stat.S_ISDIR(current.st_mode):
+                return False, "not_directory"
             shutil.rmtree(path)
         else:
+            if not stat.S_ISREG(current.st_mode) or current.st_nlink != 1:
+                return False, "unsafe_file"
             os.unlink(path)
     except OSError as exc:
         return False, f"remove_error:{exc.strerror or exc}"
@@ -749,11 +772,7 @@ def _perform_heavy_cleanup(
         except OSError:
             pass
 
-        if (
-            not colima_running
-            and not _is_process_running("limactl")
-            and not _is_process_running("qemu-system-aarch64")
-        ):
+        if not colima_running and _lima_cleanup_allowed():
             try:
                 with os.scandir(tmp_root) as it:
                     for entry in it:
@@ -775,6 +794,9 @@ def _perform_heavy_cleanup(
                             tmp_count += 1
                             bytes_reclaimed += sz
                         else:
+                            if not _lima_cleanup_allowed():
+                                messages.append("Lima cleanup stopped because VM inactivity is unverified")
+                                break
                             ok, reason = _gated_remove(
                                 entry.path,
                                 is_dir=entry.is_dir(follow_symlinks=False),
@@ -910,32 +932,15 @@ def _perform_heavy_cleanup(
                 for entry in it:
                     if not entry.name.endswith(".log") or entry.is_symlink() or not entry.is_file(follow_symlinks=False):
                         continue
-                    st = entry.stat(follow_symlinks=False)
-                    if st.st_size > 5242880:
-                        tail_keep = 2097152
-                        saved = st.st_size - tail_keep
+                    rotation = _rotate_owned_log(entry.path, 10485760, 2097152, dry_run=dry_run)
+                    if rotation.get("eligible") or rotation["rotated"]:
+                        saved = rotation.get("eligible_bytes", rotation["bytes_reclaimed"])
+                        pg_rotated += 1
+                        bytes_reclaimed += saved
                         if dry_run:
-                            messages.append(
-                                f"[dry-run] Would truncate oversized pglog (>10MB) in-place: {entry.path} ({st.st_size} bytes)"
-                            )
-                            pg_rotated += 1
-                            bytes_reclaimed += saved
+                            messages.append(f"[dry-run] Would truncate oversized pglog (>10 MiB): {entry.path}")
                         else:
-                            try:
-                                with open(entry.path, "r+b") as f:
-                                    f.seek(-tail_keep, os.SEEK_END)
-                                    tail_data = f.read(tail_keep)
-                                    if not _cp.mutation_allowed():
-                                        continue
-                                    f.seek(0)
-                                    f.write(tail_data)
-                                    f.truncate()
-                                    f.flush()
-                                pg_rotated += 1
-                                bytes_reclaimed += saved
-                                events.append({"rule": "pglog_rotate", "target": entry.path, "bytes": saved})
-                            except OSError:
-                                pass
+                            events.append({"rule": "pglog_rotate", "target": entry.path, "bytes": saved})
         except OSError:
             pass
 
@@ -1461,34 +1466,54 @@ def _is_hard_denylisted_path(path: str) -> bool:
     return False
 
 
-def _rotate_launchd_stderr_log(log_path: str = _LAUNCHD_STDERR_LOG, dry_run: bool = False) -> Dict[str, Any]:
+def _rotate_launchd_stderr_log(log_path: str = _LAUNCHD_STDERR_LOG, dry_run: bool = False, *, byte_limit: Optional[int] = None) -> Dict[str, Any]:
     """Rotate/cap launchd-stderr.log in-place to max 1 MiB without unlinking an open fd.
 
     Gate-exempt own-artifact: Orbit's own log, in-place truncation
     preserving the active inode; identity (regular file, owner,
     non-symlink) is verified below. The removal gate would always
     block it (open + recently modified by design)."""
+    return _rotate_owned_log(log_path, _LAUNCHD_STDERR_MAX_BYTES, _LAUNCHD_STDERR_KEEP_BYTES,
+                             dry_run=dry_run, byte_limit=byte_limit)
+
+
+def _rotate_owned_log(log_path: str, threshold: int, keep: int, *,
+                      dry_run: bool = False, byte_limit: Optional[int] = None) -> Dict[str, Any]:
+    """Verify the opened inode before truncation and read back the preserved tail."""
+    if keep <= 0 or threshold < keep or os.path.islink(os.path.dirname(log_path)):
+        return {"rotated": False, "bytes_reclaimed": 0}
     if not os.path.exists(log_path):
         return {"rotated": False, "bytes_reclaimed": 0}
     try:
         lst = os.lstat(log_path)
         if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode) or lst.st_uid != os.getuid():
             return {"rotated": False, "bytes_reclaimed": 0}
-        if lst.st_size <= _LAUNCHD_STDERR_MAX_BYTES:
+        if lst.st_nlink != 1 or lst.st_size <= threshold:
             return {"rotated": False, "bytes_reclaimed": 0}
-        saved = max(0, int(lst.st_size) - _LAUNCHD_STDERR_KEEP_BYTES)
+        saved = max(0, int(lst.st_size) - keep)
+        if byte_limit is not None and saved > byte_limit:
+            return {"rotated": False, "bytes_reclaimed": 0}
         if dry_run:
             return {"rotated": False, "eligible": True, "dry_run": True,
                     "eligible_bytes": saved, "bytes_reclaimed": 0}
-        with open(log_path, "r+b") as f:
-            f.seek(-_LAUNCHD_STDERR_KEEP_BYTES, os.SEEK_END)
-            tail_data = f.read(_LAUNCHD_STDERR_KEEP_BYTES)
+        with open(log_path, "r+b", opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW)) as f:
+            opened = os.fstat(f.fileno())
+            if not os.path.samestat(lst, opened) or opened.st_nlink != 1 or opened.st_size != lst.st_size:
+                return {"rotated": False, "bytes_reclaimed": 0}
+            f.seek(-keep, os.SEEK_END)
+            tail_data = f.read(keep)
             if not _cp.mutation_allowed():
                 return {"rotated":False,"reason":"automatic_cleanup_opt_out","bytes_reclaimed":0}
+            latest = os.fstat(f.fileno())
+            if latest.st_nlink != 1 or latest.st_ctime_ns != lst.st_ctime_ns or len(tail_data) != keep:
+                return {"rotated": False, "bytes_reclaimed": 0}
             f.seek(0)
             f.write(tail_data)
             f.truncate()
             f.flush()
+            f.seek(0)
+            if f.read(keep + 1) != tail_data or not os.path.samestat(opened, os.lstat(log_path)):
+                return {"rotated": False, "reason": "postcheck_failed", "bytes_reclaimed": 0}
         return {"rotated": True, "dry_run": False, "bytes_reclaimed": saved}
     except OSError:
         return {"rotated": False, "bytes_reclaimed": 0}
@@ -1513,6 +1538,8 @@ def _is_safe_orbit_candidate(
         return False, "symlink_rejected", 0
     if not stat.S_ISREG(lst.st_mode):
         return False, "not_regular_file", 0
+    if lst.st_nlink != 1:
+        return False, "multiple_links", 0
     if lst.st_uid != os.getuid():
         return False, "ownership_mismatch", 0
 
@@ -1785,9 +1812,9 @@ def _run_autonomous_housekeeping(
     else:
         min_interval = int(c.get("ORBIT_CLEANUP_MIN_INTERVAL_SEC", 1800))
         cfg_max_files = int(c.get("ORBIT_CLEANUP_MAX_FILES", 200))
-        max_files = min(300, max(cfg_max_files, 300 if include_dev_caches else cfg_max_files))
+        max_files = min(300, max(0, cfg_max_files))
         if include_dev_caches:
-            dev_mb = max(10, min(2048, int(c.get("ORBIT_DEV_CACHE_MAX_MB_PER_RUN", 250))))
+            dev_mb = max(0, min(2048, int(c.get("ORBIT_DEV_CACHE_MAX_MB_PER_RUN", 250))))
             max_bytes = dev_mb * 1024 * 1024
         else:
             max_bytes = int(c.get("ORBIT_CLEANUP_MAX_BYTES", 104857600))
@@ -1839,8 +1866,8 @@ def _run_autonomous_housekeeping(
     target_scope: List[str] = []
 
     # Cap launchd-stderr.log in-place (max 1 MiB) when operating on default ORBIT logs
-    if allowlist is None:
-        rot = _rotate_launchd_stderr_log(dry_run=dry_run)
+    if allowlist is None and max_files > 0:
+        rot = _rotate_launchd_stderr_log(dry_run=dry_run, byte_limit=max_bytes)
         rotated = (rot.get("eligible") if dry_run else rot.get("rotated"))
         rotated_bytes = int(rot.get("eligible_bytes" if dry_run else "bytes_reclaimed") or 0)
         if rotated and rotated_bytes > 0:
@@ -1915,12 +1942,12 @@ def _run_autonomous_housekeeping(
             continue
 
         open_set: Optional[Set[str]] = None
-        if recursive and len(pre_eligible) > 1:
-            open_set = _batch_open_paths(pre_eligible[: max_files * 2])
-
-        for fp in pre_eligible:
+        batch_size = max(1, max_files * 2)
+        for index, fp in enumerate(pre_eligible):
             if len(deleted_files) >= max_files or bytes_reclaimed >= max_bytes:
                 break
+            if recursive and len(pre_eligible) > 1 and index % batch_size == 0:
+                open_set = _batch_open_paths(pre_eligible[index:index + batch_size])
             ok, reason, sz = _is_safe_orbit_candidate(
                 fp,
                 all_allowed_roots,
@@ -1931,9 +1958,9 @@ def _run_autonomous_housekeeping(
             if not ok:
                 skipped_reasons[reason] = skipped_reasons.get(reason, 0) + 1
                 continue
-            if bytes_reclaimed + sz > max_bytes and len(deleted_files) > 0:
+            if bytes_reclaimed + sz > max_bytes:
                 skipped_reasons["byte_cap_reached"] = skipped_reasons.get("byte_cap_reached", 0) + 1
-                break
+                continue
             if dry_run:
                 deleted_files.append(fp)
                 bytes_reclaimed += sz
@@ -1951,12 +1978,13 @@ def _run_autonomous_housekeeping(
                     stat.S_ISLNK(lst2.st_mode)
                     or not stat.S_ISREG(lst2.st_mode)
                     or lst2.st_uid != os.getuid()
+                    or lst2.st_size != sz or lst2.st_nlink != 1
                     or max(0, now - int(lst2.st_mtime)) < root_age_sec
                 ):
                     skipped_reasons["toctou_rejected"] = skipped_reasons.get("toctou_rejected", 0) + 1
                     continue
                 ok, reason = _gated_remove(
-                    fp, expected_size=int(lst2.st_size), now=now, open_paths=open_set
+                    fp, expected_size=sz, now=now
                 )
                 if not ok:
                     key = f"crosscheck_{reason}"
@@ -1983,8 +2011,14 @@ def _run_autonomous_housekeeping(
         pass
     dur_ms = round((time.monotonic() - t0) * 1000.0, 2)
 
+    receipt_status = "not_attempted"
+    volume_delta = (free_after - free_before
+                    if free_after is not None and free_before is not None else None)
     if rw_conn is not None and not dry_run and (_cp.mutation_allowed() or deleted_files):
+        savepoint_open = False
         try:
+            rw_conn.execute("SAVEPOINT orbit_cleanup_receipt")
+            savepoint_open = True
             set_cached(rw_conn, interval_kv_key, 86400, now)
             ts_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
             import json as _json
@@ -2007,6 +2041,8 @@ def _run_autonomous_housekeeping(
                             "tier": tier,
                             "files_deleted": len(deleted_files),
                             "files_skipped": sum(skipped_reasons.values()),
+                            "logical_removed_bytes": bytes_reclaimed,
+                            "observed_volume_delta_bytes": volume_delta,
                             "target_scope": target_scope,
                             "by_scope": by_scope,
                             "skipped": skipped_reasons,
@@ -2018,13 +2054,26 @@ def _run_autonomous_housekeeping(
                     ),
                 ),
             )
+            rw_conn.execute("RELEASE orbit_cleanup_receipt")
+            savepoint_open = False
             if not caller_owns_transaction:
                 rw_conn.commit()
-        except Exception:
-            pass
+            receipt_status = "pending_commit" if caller_owns_transaction else "committed"
+        except Exception as exc:
+            receipt_status = "failed"
+            errors.append(f"cleanup_receipt:{type(exc).__name__}")
+            if savepoint_open:
+                try:
+                    rw_conn.execute("ROLLBACK TO orbit_cleanup_receipt")
+                    rw_conn.execute("RELEASE orbit_cleanup_receipt")
+                except Exception as rollback_error:
+                    errors.append(f"receipt_rollback:{type(rollback_error).__name__}")
 
     return {
-        "ok": True,
+        "ok": receipt_status != "failed",
+        "receipt_status": receipt_status,
+        "logical_removed_bytes": 0 if dry_run else bytes_reclaimed,
+        "observed_volume_delta_bytes": None if dry_run else volume_delta,
         "profile": profile,
         "tier": tier,
         "dry_run": dry_run,
