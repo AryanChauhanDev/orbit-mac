@@ -13,13 +13,13 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CANDIDATE = "aaa6a66c341cbd2c7b6a32dbf896d3980764c31c"
-TREE = "2a107b651d1eec4858cf098fc997806af6f14c1c"
+CANDIDATE = "7139db13fd8e8b015a08bb78031baaca259124dd"
+TREE = "cac0ac4a9053ae2cd163632ff89a14a780ffa59f"
 BATCH = 50
 TOTAL = 1000
-SUITE = dict(tests=811, failures=0, errors=0, skips=0, expected_failures=0,
+SUITE = dict(tests=822, failures=0, errors=0, skips=0, expected_failures=0,
              unexpected_successes=0, excluded_distribution=23,
-             inventory="909514dd8945889a145e398c12e32fabe293085913690f75c6c75373391e082e")
+             inventory="b75ed96f61218a111ddd7977ec079a00e12b120202a43eadb9fea4575216209b")
 STAGES = ["clean source", "compile", "shell", "plist", "unittest", "live socket", "unchanged source"]
 
 

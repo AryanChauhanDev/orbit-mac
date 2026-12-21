@@ -6,7 +6,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: orbit-source-aaa6a66
+  group: orbit-source-7139db1
   cancel-in-progress: false
 
 jobs:
@@ -135,7 +135,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      CANDIDATE_SHA: aaa6a66c341cbd2c7b6a32dbf896d3980764c31c
+      CANDIDATE_SHA: 7139db13fd8e8b015a08bb78031baaca259124dd
       LAST: ${{ needs.source_20.result }}
     steps:
       - name: Reject incomplete runs or partial retries

@@ -15,7 +15,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 220
     env:
-      CANDIDATE_SHA: aaa6a66c341cbd2c7b6a32dbf896d3980764c31c
+      CANDIDATE_SHA: 7139db13fd8e8b015a08bb78031baaca259124dd
       FIRST: ${{ inputs.first }}
     steps:
       - name: Require the first manual attempt on main
