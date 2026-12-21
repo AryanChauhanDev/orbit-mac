@@ -1,0 +1,169 @@
+name: Orbit 1000 hosted source rounds
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orbit-source-aaa6a66
+  cancel-in-progress: false
+
+jobs:
+  source_01:
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 1
+
+  source_02:
+    needs: source_01
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 51
+
+  source_03:
+    needs: source_02
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 101
+
+  source_04:
+    needs: source_03
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 151
+
+  source_05:
+    needs: source_04
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 201
+
+  source_06:
+    needs: source_05
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 251
+
+  source_07:
+    needs: source_06
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 301
+
+  source_08:
+    needs: source_07
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 351
+
+  source_09:
+    needs: source_08
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 401
+
+  source_10:
+    needs: source_09
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 451
+
+  source_11:
+    needs: source_10
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 501
+
+  source_12:
+    needs: source_11
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 551
+
+  source_13:
+    needs: source_12
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 601
+
+  source_14:
+    needs: source_13
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 651
+
+  source_15:
+    needs: source_14
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 701
+
+  source_16:
+    needs: source_15
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 751
+
+  source_17:
+    needs: source_16
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 801
+
+  source_18:
+    needs: source_17
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 851
+
+  source_19:
+    needs: source_18
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 901
+
+  source_20:
+    needs: source_19
+    uses: ./.github/workflows/orbit-source-batch.yml
+    with:
+      first: 951
+
+  evidence:
+    needs: source_20
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CANDIDATE_SHA: aaa6a66c341cbd2c7b6a32dbf896d3980764c31c
+      LAST: ${{ needs.source_20.result }}
+    steps:
+      - name: Reject incomplete runs or partial retries
+        run: |
+          [[ "$LAST" == success && "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF" == refs/heads/main ]]
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: gate
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: orbit-source-*-run-${{ github.run_id }}-attempt-1
+          path: ${{ runner.temp }}/source-batches
+          merge-multiple: false
+      - name: Require 1000 ordered, complete rounds with the pinned test inventory
+        run: python -B gate/.github/source/verify.py aggregate "$RUNNER_TEMP/source-batches"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: orbit-source-summary-${{ github.run_id }}
+          path: ${{ runner.temp }}/source-batches/receipt.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish source verification status
+        run: echo "1000 consecutive source rounds on $CANDIDATE_SHA. Distribution and physical Mac checks remain separate." >> "$GITHUB_STEP_SUMMARY"
+      - name: Reset on missing evidence
+        if: failure()
+        run: echo "Streak reset to zero. A new dispatch must start at round one." >> "$GITHUB_STEP_SUMMARY"
