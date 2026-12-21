@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from sys_optimizer import cleanup_policy as _cp
 from sys_optimizer.core import (
     DETERMINISTIC_PATH,
+    SYSTEM_LSOF,
     HEAVY_STAMP,
     HOME,
     PROTECTED_PATHS,
@@ -431,17 +432,14 @@ def is_path_in_use_or_socket(entry: str) -> bool:
                             if stat.S_ISDIR(ist.st_mode):
                                 stack.append(item.path)
                         except OSError:
-                            continue
+                            return True
             except OSError:
-                continue
-        rc, out, _ = run_cmd(["lsof", "+D", entry], timeout=3.0)
-        if rc in (0, 1) and bool((out or "").strip()):
-            return True
+                return True
+        args = ["+D", entry]
     else:
-        rc, out, _ = run_cmd(["lsof", "--", entry], timeout=3.0)
-        if rc in (0, 1) and bool((out or "").strip()):
-            return True
-    return False
+        args = ["--", entry]
+    rc, out, err = run_cmd([SYSTEM_LSOF, "-nP", *args], timeout=3.0)
+    return not (rc == 1 and out == "" and err == "")
 
 
 def _is_process_running(name: str) -> bool:
@@ -470,17 +468,32 @@ def _batch_open_paths(paths: List[str]) -> Optional[Set[str]]:
     chunk_size = 100
     for i in range(0, len(paths), chunk_size):
         chunk = paths[i : i + chunk_size]
-        rc, out, _ = run_cmd(["lsof", "-F", "n", "--"] + chunk, timeout=3.0)
-        if rc not in (0, 1):
+        rc, out, err = run_cmd([SYSTEM_LSOF, "-nP", "-F", "n", "--"] + chunk, timeout=3.0)
+        if err or rc not in (0, 1):
             return None
-        for ln in (out or "").splitlines():
-            if ln.startswith("n") and len(ln) > 1:
-                p = ln[1:]
-                open_paths.add(p)
-                try:
-                    open_paths.add(os.path.realpath(p))
-                except OSError:
-                    pass
+        if rc == 1 and out == "":
+            continue
+        # Every file descriptor must identify a requested path. Ambiguous
+        # aliases, truncated records and warnings cannot clear other files.
+        targets = {os.path.realpath(p) for p in chunk}
+        state = "start"
+        for line in out.splitlines():
+            if line.startswith("p") and line[1:].isdigit() and state in ("start", "named"):
+                state = "process"
+            elif line.startswith("f") and line[1:] and state in ("process", "named"):
+                state = "file"
+            elif line.startswith("n/") and state == "file":
+                path = line[1:]
+                resolved = os.path.realpath(path)
+                if resolved not in targets:
+                    return None
+                open_paths.update((path, resolved))
+                state = "named"
+            else:
+                return None
+        # A mix of held and unused paths returns status 1 on macOS.
+        if state != "named":
+            return None
     return open_paths
 
 

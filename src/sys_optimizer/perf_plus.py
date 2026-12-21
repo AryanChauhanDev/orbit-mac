@@ -4131,19 +4131,31 @@ def _sec_open_by_other(path: str, pid: Optional[int],
     open; None if lsof is unavailable. The flagged process holding
     its own executable must not deadlock the gate that now runs
     before the kill."""
-    run = runner or _sec_run
+    # _sec_run collapses execution errors into a clean lsof no-match.
+    # Keep stderr separate and require machine-readable holder identities.
+    from sys_optimizer.core import SYSTEM_LSOF, run_cmd
+    selection = ["+D", path] if os.path.isdir(path) else ["--", path]
     try:
-        rc, out = run(["lsof", "-nP", "--", path], timeout=5.0)
-    except Exception:
+        rc, out, err = (runner or run_cmd)([SYSTEM_LSOF, "-nP", "-Fpf", *selection], timeout=5.0)
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    if rc not in (0, 1):
+    if err or rc not in (0, 1):
         return None
-    for ln in (out or "").splitlines()[1:]:
-        parts = ln.split()
-        if len(parts) >= 2 and parts[1].isdigit():
-            if pid is None or int(parts[1]) != int(pid):
-                return True
-    return False
+    if rc == 1:
+        return False if out == "" else None
+    holders = set()
+    needs_fd = False
+    for line in out.splitlines():
+        if not needs_fd and re.fullmatch(r"p[1-9][0-9]*", line):
+            holders.add(int(line[1:]))
+            needs_fd = True
+        elif holders and re.fullmatch(r"f[0-9a-zA-Z_-]+", line):
+            needs_fd = False
+        else:
+            return None
+    if not holders or needs_fd:
+        return None
+    return bool(holders - {pid})
 
 
 _SEC_RECEIPT_RANK = {"low":0, "medium":1, "high":2, "verified":3}
@@ -4874,44 +4886,8 @@ DUP_INCIDENT_MANIFESTS = ("dup-undo-20261218-192853.json",
 
 
 def _file_open_by_process(path: str, runner=None) -> Optional[bool]:
-    """True/False, None if in-use status cannot be verified.
-
-    None BLOCKS removal in crosscheck_removal (fail-closed): an
-    unavailable lsof must never be read as "not open". On Linux
-    without lsof, /proc/*/fd is scanned as an equivalent check.
-    """
-    run = runner or _sec_run
-    try:
-        rc, out = run(["lsof", "-nP", "--", path], timeout=5.0)
-        if rc == 0 and len((out or "").splitlines()) > 1:
-            return True
-        if rc in (0, 1):
-            return False
-    except Exception:
-        pass
-    # Fallback: Linux /proc fd scan (equivalent in-use evidence).
-    try:
-        target = os.path.realpath(path)
-        if os.path.isdir("/proc"):
-            for pid in os.listdir("/proc"):
-                if not pid.isdigit():
-                    continue
-                fd_dir = os.path.join("/proc", pid, "fd")
-                try:
-                    fds = os.listdir(fd_dir)
-                except OSError:
-                    continue
-                for fd in fds:
-                    try:
-                        if os.path.realpath(os.path.join(
-                                fd_dir, fd)) == target:
-                            return True
-                    except OSError:
-                        continue
-            return False
-    except Exception:
-        pass
-    return None
+    """Only a clean negative from lsof permits a move or deletion."""
+    return _sec_open_by_other(path, None, runner=runner)
 
 
 def _protected_parent_hit(path: str, home: str = HOME) -> Optional[str]:

@@ -54,6 +54,9 @@ PG_SOCKET = "/tmp/.s.PGSQL.5432"
 PRIMARY_DEV_REPO = os.environ.get("ORBIT_DEV_REPO", "").strip()
 MULTI_AP_REPO = PRIMARY_DEV_REPO
 
+# File-use checks must not pick up a user-installed tool ahead of the OS.
+SYSTEM_LSOF = "/usr/sbin/lsof" if os.uname().sysname == "Darwin" else "/usr/bin/lsof"
+
 DETERMINISTIC_PATH = ":".join(
     [
         LOCAL_BIN,
