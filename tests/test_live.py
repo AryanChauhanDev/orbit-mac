@@ -3,6 +3,7 @@ import os
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -79,6 +80,36 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(len(live.load_history(path)), 24)
             path.write_text("{")
             self.assertEqual(live.load_history(path), [])
+
+    def test_long_home_uses_private_alias_and_preserves_socket_on_ui_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / ("長" * 40)
+            root = home / ".orbit-live"
+            root.mkdir(parents=True, mode=0o700)
+            endpoint = root / "metrics.sock"
+            self.assertGreater(len(os.fsencode(endpoint)), 103)
+            with socket.socket(socket.AF_UNIX) as listener, patch.object(server, "HOME", str(home)):
+                live.bind_monitor(listener, endpoint)
+                self.assertTrue(endpoint.is_socket())
+                listener.listen(1)
+                listener.settimeout(2)
+                httpd, _ = server.create_server(port=0)
+                with httpd:
+                    alias = Path(httpd.live_endpoint)
+                    self.assertLess(len(os.fsencode(alias)), 104)
+                    self.assertEqual(alias.parent.parent.stat().st_mode & 0o777, 0o700)
+                    self.assertTrue(alias.samefile(endpoint))
+                    def reply():
+                        conn, _ = listener.accept()
+                        with conn:
+                            conn.sendall(json.dumps(dict(at=time.time(), available=True)).encode())
+                    thread = threading.Thread(target=reply, daemon=True)
+                    thread.start()
+                    self.assertTrue(server.read_live_sample(str(alias))["available"])
+                    thread.join(2)
+                    self.assertFalse(thread.is_alive())
+                self.assertFalse(alias.parent.parent.exists())
+                self.assertTrue(endpoint.is_socket())
 
     def test_sensor_values_do_not_fill_missing_drivers_with_zero(self):
         from sys_optimizer import live_devices

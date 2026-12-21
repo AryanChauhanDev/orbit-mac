@@ -537,8 +537,32 @@ def toggle_emergency_pause(emergency_file: str = EMERGENCY_FILE) -> Dict[str, An
     return set_emergency_pause(not paused, emergency_file)
 
 
-def read_live_sample() -> Dict[str, Any]:
-    endpoint = os.path.join(HOME, ".orbit-live", "metrics.sock")
+class OrbitHTTPServer(ThreadingHTTPServer):
+    """Keep a short private address for the lifetime of a long-home UI."""
+    _alias = None
+
+    def server_activate(self):
+        super().server_activate()
+        root = os.path.abspath(os.path.join(HOME, ".orbit-live"))
+        self.live_endpoint = os.path.join(root, "metrics.sock")
+        if len(os.fsencode(self.live_endpoint)) >= 104:
+            import tempfile
+            self._alias = tempfile.TemporaryDirectory(dir="/tmp", prefix="orbit-ui-")
+            alias = os.path.join(self._alias.name, "live")
+            os.symlink(root, alias, target_is_directory=True)
+            self.live_endpoint = os.path.join(alias, "metrics.sock")
+
+    def server_close(self):
+        try:
+            super().server_close()
+        finally:
+            if self._alias is not None:
+                self._alias.cleanup()
+                self._alias = None
+
+
+def read_live_sample(endpoint: Optional[str] = None) -> Dict[str, Any]:
+    endpoint = endpoint or os.path.join(HOME, ".orbit-live", "metrics.sock")
     try:
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(0.2)
@@ -707,7 +731,7 @@ def create_server(
                 if not self._check_token():
                     self._send_json(403, {"ok": False})
                     return
-                self._send_json(200, read_live_sample())
+                self._send_json(200, read_live_sample(self.server.live_endpoint))
                 return
             if path == "/api/snapshot":
                 try:
@@ -798,7 +822,7 @@ def create_server(
             self._send_json(404, {"ok": False, "error": "unknown_action"})
 
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", port), OrbitHandler)
+        srv = OrbitHTTPServer(("127.0.0.1", port), OrbitHandler)
     except OSError:
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), OrbitHandler)
+        srv = OrbitHTTPServer(("127.0.0.1", 0), OrbitHandler)
     return srv, token

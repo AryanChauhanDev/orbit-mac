@@ -303,6 +303,20 @@ def loop(listener, worker):
             latest = json.dumps(row, allow_nan=False, separators=(",",":")).encode()+b"\n"
 
 
+def bind_monitor(listener, endpoint):
+    """Darwin limits sun_path to 104 bytes, including the terminator."""
+    if len(os.fsencode(endpoint)) < 104:
+        listener.bind(str(endpoint))
+        return
+    # Only the address passed to bind needs to be short. The socket stays
+    # inside the same locked, private monitor directory after alias cleanup.
+    import tempfile
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="orbit-bind-") as tmp:
+        alias = Path(tmp) / "live"
+        alias.symlink_to(endpoint.parent.absolute(), target_is_directory=True)
+        listener.bind(str(alias / endpoint.name))
+
+
 def main():
     if sys.platform != "darwin":
         raise SystemExit("Live metrics require macOS")
@@ -318,7 +332,7 @@ def main():
             if not stat.S_ISSOCK(SOCKET.lstat().st_mode):
                 raise SystemExit("Unexpected file at monitor endpoint")
             SOCKET.unlink()
-        listener.bind(str(SOCKET))
+        bind_monitor(listener, SOCKET)
         listener.listen(8)
         loop(listener, worker)
 
