@@ -74,6 +74,14 @@ def get_launchagent_info() -> Dict[str, Any]:
     state = "unknown"
     interval = None
     if rc == 0 and out:
+        # launchd labels are shared across installations in this user's session.
+        # A preview must never combine the daily agent's runs with preview data.
+        program = re.search(r"^\s*program = (.+)$", out, re.MULTILINE)
+        expected = os.path.join(HOME, ".local", "bin", "sys-auto-optimize")
+        if (not program or not os.path.isabs(program[1]) or
+                os.path.realpath(program[1]) != os.path.realpath(expected)):
+            return {"loaded": False, "state": "unverified_installation",
+                    "runs": None, "last_exit_code": None, "interval_sec": None}
         m = re.search(r"runs\s*=\s*(\d+)", out)
         if m:
             runs = int(m.group(1))
@@ -87,7 +95,7 @@ def get_launchagent_info() -> Dict[str, Any]:
         if m:
             interval = int(m.group(1))
     return {
-        "loaded": rc == 0,
+        "loaded": rc == 0 and bool(out),
         "state": state,
         "runs": runs,
         "last_exit_code": last_exit,

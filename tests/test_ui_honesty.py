@@ -10,6 +10,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
@@ -21,6 +22,26 @@ import server  # noqa: E402
 def _read(rel):
     with open(os.path.join(REPO_ROOT, rel), encoding="utf-8") as fh:
         return fh.read()
+
+
+class AgentIdentityTests(unittest.TestCase):
+    def test_preview_ignores_unrelated_or_missing_service_path(self):
+        for program in ("", "program = /other/.local/bin/sys-auto-optimize", "program = relative"):
+            output = program + "\nruns = 42\nlast exit code = 0\nrun interval = 300 seconds"
+            with self.subTest(program=program), patch.object(server, "_run_cmd", return_value=(0, output, "")):
+                result = server.get_launchagent_info()
+                self.assertFalse(result["loaded"])
+                self.assertEqual(result["state"], "unverified_installation")
+                for key in ("runs", "last_exit_code", "interval_sec"):
+                    self.assertIsNone(result[key])
+
+    def test_matching_service_keeps_measured_fields(self):
+        output = ("program = /test home/.local/bin/sys-auto-optimize\n"
+                  "runs = 42\nlast exit code = 0\nrun interval = 300 seconds")
+        with patch.object(server, "HOME", "/test home"), patch.object(server, "_run_cmd", return_value=(0, output, "")):
+            result = server.get_launchagent_info()
+        self.assertTrue(result["loaded"])
+        self.assertEqual((result["runs"], result["last_exit_code"], result["interval_sec"]), (42, 0, 300))
 
 
 class TestServerHonesty(unittest.TestCase):

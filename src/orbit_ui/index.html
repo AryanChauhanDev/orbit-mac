@@ -205,7 +205,7 @@
         <div class="pipe-step" data-st="RECOVERY">RECOVERY</div>
       </div>
       <div>
-        <div class="kv"><span>ORBIT Self RSS</span><span id="rss-lbl" class="mono">unavailable</span></div>
+        <div class="kv"><span id="rss-source">Peak RSS</span><span id="rss-lbl" class="mono">unavailable</span></div>
         <div class="bar-track" style="margin-top:6px;"><div id="rss-bar" class="bar-fill" style="width:0%;"></div></div>
       </div>
       <div class="kv"><span>Transitions Logged</span><span id="gov-trans-cnt" class="mono">—</span></div>
@@ -384,7 +384,7 @@ let currentTab = "all";
 let lastSnap = null;
 let lastHist = null;
 let pendingConfirmFn = null;
-let nextTickRem = null;
+let nextTickAt = null;
 let snapshotRequest = 0;
 let historyRequest = 0;
 let pauseRequestPending = false;
@@ -540,7 +540,8 @@ function renderSnapshot(s) {
   pill.className = "pill" + (st ? " st-" + st : "");
   document.getElementById("gov-pill-txt").textContent = st || UNAVAIL;
 
-  nextTickRem = la.next_tick_sec;
+  nextTickAt = Number.isFinite(la.next_tick_sec) && Number.isFinite(s.ts_epoch)
+    ? s.ts_epoch + la.next_tick_sec : null;
   updateCountdownPill();
 
   renderEmergencyPause(s.emergency_paused);
@@ -554,6 +555,8 @@ function renderSnapshot(s) {
   cbEl.textContent = "CB: " + cb;
   cbEl.className = "tag " + (cb === "CLOSED" ? "tag-ok" : (cb === "unavailable" ? "tag-info" : "tag-bad"));
   const bud = gov.self_resource_budget || {};
+  document.getElementById("rss-source").textContent =
+    bud.source === "ui_server_process_peak_rss" ? "UI server peak RSS" : "CLI peak RSS";
   const rss = bud.self_rss_mb != null ? Number(bud.self_rss_mb) : null;
   const bMax = bud.budget_mb != null ? Number(bud.budget_mb) : null;
   document.getElementById("rss-lbl").textContent = rss != null
@@ -670,8 +673,15 @@ function renderSnapshot(s) {
 function updateCountdownPill() {
   if (!lastSnap) return;
   const la = lastSnap.launchagent || {};
-  const rem = nextTickRem != null ? (nextTickRem > 0 ? `${nextTickRem}s` : "due/overdue — refresh") : "unavailable";
-  document.getElementById("la-pill").textContent = `Runs ${la.runs ?? "—"} • Exit ${la.last_exit_code ?? "—"} • Next ${rem}`;
+  const pill = document.getElementById("la-pill");
+  if (!la.loaded) {
+    pill.textContent = la.state === "unverified_installation"
+      ? "Scheduled service · installation unverified" : "Scheduled service · unavailable";
+    return;
+  }
+  const seconds = nextTickAt === null ? null : Math.ceil(nextTickAt - Date.now()/1000);
+  const rem = seconds == null ? "unavailable" : seconds > 0 ? `${seconds}s` : "due · refresh";
+  pill.textContent = `Runs ${la.runs ?? "—"} • Exit ${la.last_exit_code ?? "—"} • Next estimate ${rem}`;
 }
 
 function renderSvgChart(svgId, tipId, seriesList, yLabelSuffix, maxYOverride) {
@@ -1076,7 +1086,7 @@ document.addEventListener("keydown", ev => {
 const savedTheme = localStorage.getItem("orbit-theme") || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
 applyTheme(savedTheme === "light" ? "light" : "dark");
 refreshAll();
-setInterval(() => { if (nextTickRem != null && nextTickRem > 0) { nextTickRem--; updateCountdownPill(); } }, 1000);
+setInterval(() => { if (!document.hidden && nextTickAt !== null) updateCountdownPill(); }, 1000);
 </script>
 </body>
 </html>
