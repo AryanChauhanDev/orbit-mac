@@ -16,7 +16,7 @@ from pathlib import Path
 
 TOTAL = 1000
 BATCH_SIZE = 50
-MIN_TESTS = 807
+MIN_TESTS = 809
 VERIFIER_SHA = "692ed9a6dcb2685daba951e020dd822db7c8d069"
 HEX_SHA = re.compile(r"[0-9a-f]{40}\Z")
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -48,7 +48,7 @@ def identity(env):
     run_id = env.get("GITHUB_RUN_ID", "")
     need(HEX_SHA.fullmatch(candidate) and HEX_SHA.fullmatch(gate),
          "candidate and workflow must both be exact commit SHAs")
-    need(candidate == "fcb747b79f8fc5a21c51ec561c41c2fe92918d95" and version == "2.5.5", "unapproved fresh build")
+    need(candidate == "af53a2b970257aad00b305a117e6d392e068a3b6" and version == "2.5.5", "unapproved fresh build")
     need(VERSION.fullmatch(version), "invalid requested release version")
     need(re.fullmatch(r"[1-9][0-9]*", run_id), "missing GitHub run identifier")
     need(env.get("GITHUB_ACTIONS") == "true" and
@@ -249,7 +249,7 @@ def run_batch(args, env):
 
     verifier = args.trusted.resolve() / ".github/fresh/verify.py"
     need(regular(verifier), "pinned production verifier unavailable")
-    manifest_hash = checked_manifest(args.candidate, expected["version"], "70e9fdf6041d54b5e597d760fa9c24119cfd4a614e4fea6f2d5d834183912b96")
+    manifest_hash = checked_manifest(args.candidate, expected["version"], "de2b6967f0966eccaf1208bed090ae5d3d275c248667d04358146b316703b445")
     subprocess.run([sys.executable, str(verifier), "--manifest",
                     str(args.candidate.resolve() / "orbit-manifest.json"), "--payload-root",
                     str(args.candidate.resolve())], check=True, timeout=60)
