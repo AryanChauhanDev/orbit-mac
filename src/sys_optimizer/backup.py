@@ -42,7 +42,14 @@ def _is_allowed_restore_target(original_path: Any) -> bool:
     """Validate original_path against the explicit allowlist of ORBIT-managed files."""
     if not isinstance(original_path, str) or not original_path:
         return False
+    if not os.path.isabs(original_path) or os.path.normpath(original_path) != original_path:
+        return False
     norm_dst = _norm_target_path(original_path)
+    # Resolve HOME itself, but never follow redirected subdirectories out of it.
+    relative = os.path.relpath(original_path, HOME)
+    if (relative.startswith(".." + os.sep)
+            or norm_dst != os.path.join(os.path.realpath(HOME), relative)):
+        return False
     allowed_exact = {
         _norm_target_path(p)
         for p in (
@@ -71,7 +78,10 @@ def _resolve_safe_backup_file(backup_dir: str, relpath: Any) -> Tuple[Optional[s
     """Enforce realpath containment of backup_relpath inside <backup_dir>/files/."""
     if not isinstance(relpath, str) or not relpath or relpath.startswith("/"):
         return None, f"Invalid backup_relpath: {relpath!r}"
-    files_root = os.path.realpath(os.path.join(backup_dir, "files"))
+    files_path = os.path.join(backup_dir, "files")
+    if os.path.islink(files_path):
+        return None, "Linked backup files directory"
+    files_root = os.path.realpath(files_path)
     joined = os.path.join(backup_dir, relpath)
     if os.path.islink(joined):
         return None, f"Symlink rejected in backup archive: {relpath}"
@@ -302,12 +312,119 @@ def create_backup(
     }
 
 
+def _restore_identity(path):
+    """Track the actual directory entry, including dangling links."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns)
+
+
+def _restore_validation(path, source):
+    shells = (SYSOPT_BIN, DOCKER_WRAPPER, os.path.join(HOME, ".zshenv"), os.path.join(HOME, ".zshrc"))
+    if path in shells:
+        cmd, label = ["/bin/zsh", "-fn", source], "zsh -n"
+    elif path == LAUNCHAGENT_PLIST:
+        if _restore_live_agent():
+            import plistlib
+            try:
+                with open(source, "rb") as f:
+                    job = plistlib.load(f)
+            except plistlib.InvalidFileException as exc:
+                raise ValueError("Invalid service property list") from exc
+            if (not isinstance(job, dict) or job.get("Label") != LAUNCHAGENT_LABEL
+                    or job.get("Program", SYSOPT_BIN) != SYSOPT_BIN
+                    or job.get("ProgramArguments") != [SYSOPT_BIN]):
+                raise ValueError("Unexpected service label, program or arguments")
+        cmd, label = ["/usr/bin/plutil", "-lint", source], "plutil -lint"
+    else:
+        return None
+    rc, _, _ = run_cmd(cmd, timeout=2.0)
+    return {"file": path, "check": label, "ok": rc == 0}
+
+
+def _restore_live_agent():
+    # An isolated HOME has the same launchd domain and label as the daily
+    # installation. An environment variable alone cannot identify its owner.
+    import pwd
+    account = pwd.getpwuid(os.getuid()).pw_dir
+    return (os.path.realpath(HOME) == os.path.realpath(account)
+            and _norm_target_path(LAUNCHAGENT_PLIST) == _norm_target_path(_LIVE_LAUNCHAGENT_PLIST))
+
+
+def _loaded_agent_matches(domain):
+    rc, output, _ = run_cmd(["launchctl", "print", f"{domain}/{LAUNCHAGENT_LABEL}"], timeout=4.0)
+    if rc or not output:
+        return False
+    lines = {line.strip() for line in output.splitlines()}
+    return f"path = {LAUNCHAGENT_PLIST}" in lines and f"program = {SYSOPT_BIN}" in lines
+
+
+def _prepare_restore(snapshot):
+    mpath = os.path.join(snapshot["path"], "manifest.json")
+    if os.path.islink(mpath):
+        raise ValueError("Linked backup manifest")
+    with open(mpath, encoding="utf-8") as f:
+        manifest = json.load(f)
+    if (not isinstance(manifest, dict) or manifest.get("backup_id") != snapshot["backup_id"]
+            or not isinstance(manifest.get("items"), list) or not manifest["items"]):
+        raise ValueError("Missing or invalid backup entries")
+    plan, seen, validations, parents = [], set(), [], set()
+    for item in manifest["items"]:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid backup entry")
+        dst = item.get("original_path")
+        if not _is_allowed_restore_target(dst) or not os.path.isabs(dst):
+            raise ValueError(f"Disallowed restore target in manifest: {dst!r}")
+        if _norm_target_path(dst) in seen:
+            raise ValueError(f"Repeated restore target: {dst}")
+        seen.add(_norm_target_path(dst))
+        parent = os.path.dirname(dst)
+        if parent not in parents and os.path.isdir(parent):
+            parents.add(parent)
+            with os.scandir(parent) as entries:
+                for prior in entries:
+                    if prior.name.startswith(".orbit-rollback-"):
+                        raise ValueError(f"Unresolved rollback staging directory: {prior.path}")
+        before = _restore_identity(dst)
+        kind = item.get("kind")
+        entry = dict(item=item, dst=dst, before=before, parent=_norm_target_path(dst))
+        if kind == "file":
+            if before and not stat.S_ISREG(before[2]):
+                raise ValueError(f"Refusing to replace non-file at file restore target: {dst}")
+            src, err = _resolve_safe_backup_file(snapshot["path"], item.get("backup_relpath"))
+            if err or not src:
+                raise ValueError(err or "Invalid backup file")
+            if _sha256_file(src) != item.get("sha256"):
+                raise ValueError(f"SHA-256 mismatch on {dst}")
+            mode = int(str(item.get("mode", "0o644")), 8)
+            if not 0 <= mode <= 0o777:
+                raise ValueError(f"Invalid restore permissions on {dst}")
+            entry.update(src=src, mode=mode)
+            check = _restore_validation(dst, src)
+            if check:
+                if not check["ok"]:
+                    raise ValueError(f"Failed {check['check']} validation on {dst}")
+                validations.append(check)
+        elif kind == "symlink":
+            if before and not stat.S_ISLNK(before[2]):
+                raise ValueError(f"Refusing to replace non-symlink at symlink restore target: {dst}")
+            link = item.get("symlink_target")
+            if not isinstance(link, str) or not link or chr(0) in link or dst == LAUNCHAGENT_PLIST:
+                raise ValueError(f"Invalid symlink target on {dst}")
+        else:
+            raise ValueError(f"Unsupported manifest item kind: {kind!r}")
+        plan.append(entry)
+    return plan, validations
+
+
 def rollback_backup(
     backup_id: Optional[str] = None,
     dry_run: bool = False,
     conn=None,
 ) -> Dict[str, Any]:
-    """Verify manifest SHA-256 digests and atomically restore a backup snapshot."""
+    """Preflight a snapshot, replace files individually and reverse handled failures."""
     snaps = list_backups()
     if not snaps:
         return {"ok": False, "error": f"No backups found in {BACKUPS_DIR}"}
@@ -323,120 +440,125 @@ def rollback_backup(
     else:
         target_snap = snaps[0]
 
-    mpath = os.path.join(target_snap["path"], "manifest.json")
-    with open(mpath, "r", encoding="utf-8") as f:
-        manifest = json.load(f)
-
-    items = manifest.get("items", [])
-    verified_items: List[Dict[str, Any]] = []
-    for item in items:
-        if not _is_allowed_restore_target(item.get("original_path")):
-            return {
-                "ok": False,
-                "error": f"Disallowed restore target in manifest: {item.get('original_path')!r}",
-            }
-        kind = item.get("kind")
-        if kind == "file":
-            src, rel_err = _resolve_safe_backup_file(target_snap["path"], item.get("backup_relpath"))
-            if rel_err or src is None:
-                return {"ok": False, "error": rel_err or "Invalid backup file"}
-            actual = _sha256_file(src)
-            if actual != item.get("sha256"):
-                return {
-                    "ok": False,
-                    "error": f"SHA-256 mismatch on {item.get('name')}: expected {item.get('sha256')}, got {actual}",
-                }
-        elif kind == "symlink":
-            if not item.get("symlink_target"):
-                return {"ok": False, "error": f"Missing symlink target on {item.get('name')}"}
-        else:
-            return {"ok": False, "error": f"Unsupported manifest item kind: {kind!r}"}
-        verified_items.append(item)
-
+    try:
+        plan, validations = _prepare_restore(target_snap)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return {"ok": False, "error": str(exc)}
     if dry_run:
         return {
-            "ok": True,
-            "dry_run": True,
-            "backup_id": target_snap["backup_id"],
-            "created_at": target_snap["created_at"],
-            "verified_items": len(verified_items),
-            "would_restore": [
-                {"name": i["name"], "kind": i["kind"], "target": i["original_path"]}
-                for i in verified_items
-            ],
+            "ok": True, "dry_run": True, "backup_id": target_snap["backup_id"],
+            "created_at": target_snap["created_at"], "verified_items": len(plan),
+            "would_restore": [{"name": e["item"].get("name"), "kind": e["item"]["kind"],
+                               "target": e["dst"]} for e in plan],
         }
 
-    restored: List[str] = []
-    plist_changed = False
-    for item in verified_items:
-        dst = item["original_path"]
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        if item["kind"] == "symlink":
-            if os.path.lexists(dst):
-                # Manual rollback (user-confirmed) of an allowlisted
-                # restore target (verified above). The removal gate
-                # rejects symlinks outright, so identity is
-                # re-validated here instead: dst must still be a
-                # symlink (or absent) -- a regular file/dir at an
-                # allowlisted symlink target is never unlinked.
-                if not os.path.islink(dst):
-                    return {
-                        "ok": False,
-                        "error": f"Refusing to replace non-symlink at symlink restore target: {dst}",
-                    }
-                os.unlink(dst)
-                if os.path.lexists(dst):  # postcheck
-                    return {"ok": False, "error": f"Failed to clear symlink restore target: {dst}"}
-            os.symlink(item["symlink_target"], dst)
-            restored.append(dst)
-        else:
-            src, rel_err = _resolve_safe_backup_file(target_snap["path"], item.get("backup_relpath"))
-            if rel_err or src is None:
-                return {"ok": False, "error": rel_err or "Invalid backup file"}
-            with open(src, "rb") as f:
-                data = f.read()
-            mode = int(str(item.get("mode", "0o644")), 8)
-            dst_dir = os.path.dirname(dst)
-            fd, tmp_dst = tempfile.mkstemp(
-                prefix=f".{os.path.basename(dst)}.rollback.",
-                dir=dst_dir,
-            )
-            try:
-                with os.fdopen(fd, "wb") as out_f:
-                    out_f.write(data)
-                os.chmod(tmp_dst, mode)
-                if dst == LAUNCHAGENT_PLIST:
-                    plist_changed = True
-                os.replace(tmp_dst, dst)
-            except Exception:
-                # Gate-exempt own-artifact: tmp file created by this
-                # rollback via mkstemp in the target dir, removed on
-                # failure before os.replace.
-                try:
-                    if os.path.exists(tmp_dst):
-                        os.unlink(tmp_dst)
-                except OSError:
-                    pass
-                raise
-            restored.append(dst)
+    committed, pending = [], []
+    service_stopped = False
+    domain = f"gui/{os.getuid()}"
+    try:
+        reload_agent = any(e["dst"] == LAUNCHAGENT_PLIST for e in plan) and _restore_live_agent()
+        if reload_agent and not _loaded_agent_matches(domain):
+            raise ValueError("Cannot confirm the currently loaded Orbit service")
+        # Build all replacements first. Each private staging directory shares
+        # a filesystem with the target, so commit and reversal are renames.
+        for entry in plan:
+            dst, item = entry["dst"], entry["item"]
+            parent = os.path.dirname(dst)
+            os.makedirs(parent, exist_ok=True)
+            if _norm_target_path(dst) != entry["parent"] or _restore_identity(dst) != entry["before"]:
+                raise ValueError(f"Restore target changed: {dst}")
+            folder = tempfile.mkdtemp(prefix=".orbit-rollback-", dir=parent)
+            new, old = os.path.join(folder, "new"), os.path.join(folder, "original")
+            entry.update(folder=folder, new=new, old=old, folder_id=_restore_identity(folder)[:2],
+                         receipt=os.path.join(folder, "recovery.json"))
+            if item["kind"] == "file":
+                shutil.copyfile(entry["src"], new)
+                os.chmod(new, entry["mode"])
+                if _sha256_file(new) != item["sha256"]:
+                    raise ValueError(f"Staged file changed: {dst}")
+            else:
+                os.symlink(item["symlink_target"], new)
+            entry["replacement"] = _restore_identity(new)
+            if entry["before"]:
+                os.link(dst, old, follow_symlinks=False)
+                if _restore_identity(old) != entry["before"]:
+                    raise ValueError(f"Failed to preserve original: {dst}")
+            # Identify the original even after an abrupt worker exit.
+            with open(entry["receipt"], "x", encoding="utf-8") as recovery:
+                json.dump({"backup_id": target_snap["backup_id"], "destination": dst,
+                           "before": entry["before"], "replacement": entry["replacement"]}, recovery)
+                recovery.flush()
+                os.fsync(recovery.fileno())
 
-    # Validate syntax & reload LaunchAgent if plist restored
-    validations: List[Dict[str, Any]] = []
-    for zf in (SYSOPT_BIN, DOCKER_WRAPPER, os.path.join(HOME, ".zshenv"), os.path.join(HOME, ".zshrc")):
-        if os.path.isfile(zf):
-            rc, _, _ = run_cmd(["zsh", "-n", zf], timeout=2.0)
-            validations.append({"file": zf, "check": "zsh -n", "ok": rc == 0})
-    if os.path.isfile(LAUNCHAGENT_PLIST):
-        rc_pl, _, _ = run_cmd(["plutil", "-lint", LAUNCHAGENT_PLIST], timeout=2.0)
-        validations.append({"file": LAUNCHAGENT_PLIST, "check": "plutil -lint", "ok": rc_pl == 0})
-        if (
-            plist_changed
-            and rc_pl == 0
-            and os.path.realpath(LAUNCHAGENT_PLIST) == os.path.realpath(_LIVE_LAUNCHAGENT_PLIST)
-        ):
-            dom = f"gui/{os.getuid()}"
-            run_cmd(["launchctl", "bootout", f"{dom}/{LAUNCHAGENT_LABEL}"], timeout=4.0)
-            run_cmd(["launchctl", "bootstrap", dom, LAUNCHAGENT_PLIST], timeout=4.0)
+        for entry in plan:
+            dst = entry["dst"]
+            if (_norm_target_path(dst) != entry["parent"] or _restore_identity(dst) != entry["before"]
+                    or _restore_identity(entry["new"]) != entry["replacement"]):
+                raise ValueError(f"Changed during restore: {dst}")
+            os.replace(entry["new"], dst)
+            committed.append(entry)
+            if _restore_identity(dst) != entry["replacement"]:
+                raise ValueError(f"Unverified replacement: {dst}")
+            if entry["item"]["kind"] == "file" and _sha256_file(dst) != entry["item"]["sha256"]:
+                raise ValueError(f"Restored file changed: {dst}")
+
+        restored = [e["dst"] for e in committed]
+        if reload_agent:
+            if not _loaded_agent_matches(domain):
+                raise ValueError("Service identity changed during restore")
+            rc, _, _ = run_cmd(["launchctl", "bootout", f"{domain}/{LAUNCHAGENT_LABEL}"], timeout=4.0)
+            if rc:
+                raise ValueError("Could not confirm service stop")
+            service_stopped = True
+            rc, _, _ = run_cmd(["launchctl", "bootstrap", domain, LAUNCHAGENT_PLIST], timeout=4.0)
+            if rc or not _loaded_agent_matches(domain):
+                raise ValueError("Could not confirm service restart")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        for entry in reversed(committed):
+            dst = entry["dst"]
+            try:
+                if (_norm_target_path(dst) != entry["parent"]
+                        or _restore_identity(dst) != entry["replacement"]):
+                    raise ValueError("Destination changed during recovery")
+                if entry["before"]:
+                    if _restore_identity(entry["old"]) != entry["before"]:
+                        raise ValueError("Original changed during recovery")
+                    os.replace(entry["old"], dst)
+                else:
+                    os.unlink(dst)  # Only the new, identity-checked replacement.
+                if _restore_identity(dst) != entry["before"]:
+                    raise ValueError("Recovery not confirmed")
+            except (OSError, ValueError):
+                pending.append(entry["folder"])
+        if service_stopped:
+            rc = 1
+            if not pending:
+                rc, _, _ = run_cmd(["launchctl", "bootstrap", domain, LAUNCHAGENT_PLIST], timeout=4.0)
+            if rc or not _loaded_agent_matches(domain):
+                pending.append("service_restart")
+        return {"ok": False, "error": str(exc), "recovery_pending": pending}
+    finally:
+        # Gate-exempt temporary artifacts only. Retain unresolved originals.
+        for entry in plan:
+            folder = entry.get("folder")
+            if folder and folder not in pending:
+                try:
+                    current = _restore_identity(folder)
+                    if not current or current[:2] != entry["folder_id"]:
+                        pending.append(folder)
+                        continue
+                    for name in ("old", "new", "receipt"):
+                        try:
+                            os.unlink(entry[name])
+                        except FileNotFoundError:
+                            pass
+                    os.rmdir(folder)
+                except OSError:
+                    pending.append(folder)
+
+    if pending:
+        return {"ok": False, "error": "Restored but staging cleanup unconfirmed",
+                "recovery_pending": pending, "restored": restored}
 
     if conn is not None:
         record_cleanup_event(

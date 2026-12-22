@@ -30,12 +30,14 @@ Backups are stored under `~/.local/share/sys-optimizer/backups/<backup_id>/` wit
    ```zsh
    sysopt --rollback [backup_id] --dry-run
    ```
-   Verifies every file's SHA-256 before reporting targets (zero writes).
-4. **Execute verified atomic rollback**:
+   Checks file hashes, target types, permissions and shell or property list syntax without changing the targets. Conflicting destinations and unresolved staging directories block the operation.
+4. **Restore the selected snapshot**
    ```zsh
    sysopt --rollback [backup_id]
    ```
-   Verifies every SHA-256 digest first (aborts on any mismatch), writes each file to a same-directory temp file with original mode, atomically replaces targets, validates shell/plist syntax (`zsh -n`, `plutil -lint`), and reloads the LaunchAgent if its plist changed.
+   Orbit stages all replacements before committing any of them. Each replacement is atomic. On a handled failure Orbit reverses earlier replacements in reverse order if their identities still match. It preserves conflicting edits and reports any unresolved originals in `recovery_pending`. An isolated home cannot reload the daily LaunchAgent.
+
+   A crash can interrupt a multi-file restore. Hidden `.orbit-rollback-*` directories beside the targets may contain the original files and a `recovery.json` record. Keep those directories intact until their contents and the current files have been reconciled. Orbit blocks another restore in affected directories to protect later edits. Recovery after an abrupt exit requires review.
 
 ## Plugin Manifest Schema (`~/.local/share/sys-optimizer/plugins/<id>/manifest.json`)
 Plugin IDs must match `^[a-z0-9][a-z0-9_-]{0,47}$`. All directories and files must be owned by the current user, non-symlinks, and not group/world-writable (`mode & 0o022 == 0`).
