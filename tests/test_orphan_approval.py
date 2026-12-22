@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from sys_optimizer import resources, self_heal
+from sys_optimizer import core, resources, self_heal
 
 
 class OrphanApproval(unittest.TestCase):
@@ -20,11 +20,13 @@ class OrphanApproval(unittest.TestCase):
                 self.assertFalse(matches(cmd))
 
     def test_broad_request_is_never_approval_to_signal(self):
+        db = core.open_writer_db(":memory:")
+        self.addCleanup(db.close)
         for confirm, dry, preview in ((False, False, True), (True, True, True), (True, False, False)):
             with patch.object(self_heal, "perform_orphan_sweep",
                               return_value=dict(candidates=[{}], actions=[], messages=[])) as sweep, \
                  patch.object(self_heal, "capture_effect_metrics", return_value={}):
-                outcome = self_heal.run_self_heal({}, {}, dry_run=dry,
+                outcome = self_heal.run_self_heal({}, {}, conn=db, dry_run=dry,
                     rule_filter="orphan_process_sweep", confirm_orphans=confirm)
             self.assertIs(sweep.call_args.kwargs["dry_run"], preview)
             self.assertNotEqual(outcome["results"][0]["status"], "applied")

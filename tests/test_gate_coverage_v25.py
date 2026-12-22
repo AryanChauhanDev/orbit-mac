@@ -16,10 +16,11 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
-from sys_optimizer import backup, dev_env, perf_plus, resources, self_heal, storage
+from sys_optimizer import backup, core, dev_env, perf_plus, resources, self_heal, storage
 
 SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "sys_optimizer"))
 
@@ -306,12 +307,14 @@ class TestSelfHealGate(GateBase):
         target = self.mkfile("real-tool")
         valid = os.path.join(local_bin, "valid-tool")
         os.symlink(target, valid)
+        db = core.open_writer_db(":memory:")
+        self.addCleanup(db.close)
         with mock.patch.object(self_heal, "LOCAL_BIN", local_bin), \
                 mock.patch.object(self_heal, "QUARANTINE_DIR", quarantine), \
                 mock.patch.object(self_heal, "capture_effect_metrics", return_value={}), \
                 mock.patch.object(self_heal, "record_effectiveness", return_value=True):
             res = self_heal.run_self_heal(
-                {}, {}, conn=None, rule_filter="broken_local_bin_symlinks")
+                {}, {}, conn=db, rule_filter="broken_local_bin_symlinks")
         self.assertFalse(os.path.lexists(broken))
         self.assertTrue(os.path.lexists(valid))
         self.assertIn("quarantined_1_links", res["actions"])
@@ -518,7 +521,7 @@ class TestCoverageMap(unittest.TestCase):
     }
 
     def _destructive_sites(self, fname):
-        tree = ast.parse(open(os.path.join(SRC, fname)).read())
+        tree = ast.parse(Path(SRC, fname).read_text(encoding="utf-8"))
         sites = []
 
         class Visitor(ast.NodeVisitor):
@@ -563,15 +566,15 @@ class TestCoverageMap(unittest.TestCase):
             "backup.py": ["_gated_remove"],
         }
         for fname, needles in expect.items():
-            text = open(os.path.join(SRC, fname)).read()
+            text = Path(SRC, fname).read_text(encoding="utf-8")
             for needle in needles:
                 self.assertIn(needle, text, f"{fname} missing {needle}")
         # both watcher-kill sites gated
-        dev = open(os.path.join(SRC, "dev_env.py")).read()
+        dev = Path(SRC, "dev_env.py").read_text(encoding="utf-8")
         self.assertEqual(dev.count("_gate_kill_watcher(wp)"), 2)
         # exempt sites documented in code
         for fname in self.ALLOWED:
-            self.assertIn("exempt", open(os.path.join(SRC, fname)).read().lower(),
+            self.assertIn("exempt", Path(SRC, fname).read_text(encoding="utf-8").lower(),
                           fname)
 
 

@@ -57,20 +57,34 @@ CLASS_C_BLOCKED_RULES = (
 MAX_RULE_RUNS_PER_HOUR = 3
 
 
-def _rule_circuit_open(ro_or_rw_conn, rule_id: str, now: int) -> bool:
-    if ro_or_rw_conn is None:
-        return False
+def _rule_circuit_open(conn, rule_id: str, now: int, *, dry_run: bool) -> Optional[bool]:
+    """None means history is unavailable. Only previews can run without a writer."""
+    if conn is None:
+        return False if dry_run else None
     try:
-        cnt = ro_or_rw_conn.execute(
+        if not dry_run:
+            # Acquire the writer before counting. These zero-row statements
+            # check both journal schemas without inserting a test record.
+            conn.execute("""
+                INSERT INTO cleanup_events
+                (epoch, ts_iso, source, rule_id, action, target, bytes_reclaimed, status, detail_json)
+                SELECT 0, '', '', '', '', '', 0, '', '' WHERE 0
+            """)
+            conn.execute("""
+                INSERT INTO effectiveness_log
+                (epoch, rule_id, action, pre_metric_json, post_metric_json, delta_summary, bytes_reclaimed)
+                SELECT 0, '', '', '', '', '', 0 WHERE 0
+            """)
+        count = conn.execute(
             """
             SELECT COUNT(*) FROM cleanup_events
-            WHERE source = 'self_heal' AND rule_id = ? AND status = 'applied' AND epoch >= ?
+            WHERE source = 'self_heal' AND rule_id = ? AND status IN ('applied', 'partial', 'unverified') AND epoch >= ?
             """,
             (rule_id, now - 3600),
         ).fetchone()[0]
-        return int(cnt) >= MAX_RULE_RUNS_PER_HOUR
-    except Exception:
-        return False
+        return count >= MAX_RULE_RUNS_PER_HOUR
+    except sqlite3.Error:
+        return None
 
 
 def capture_effect_metrics(
@@ -93,15 +107,15 @@ def capture_effect_metrics(
         from sys_optimizer.storage import collect_cache_sizes
 
         sto = collect_cache_sizes(force_live=refresh_telemetry)
-        reclaim_b = int(sto.get("total_reclaimable_bytes") or 0)
+        reclaim_b = sto.get("total_reclaimable_bytes")
     else:
         reclaim_b = int(reclaimable_bytes)
 
     return {
         "free_pct": mem.get("free_pct"),
         "vm_pressure": mem.get("vm_pressure_level"),
-        "swap_used_bytes": int(mem.get("swap_used_bytes") or 0),
-        "cpu_load": round(float(cpu.get("load_1m") or 0.0), 3),
+        "swap_used_bytes": mem.get("swap_used_bytes"),
+        "cpu_load": round(float(cpu["load_1m"]), 3) if cpu.get("load_1m") is not None else None,
         "reclaimable_bytes": reclaim_b,
     }
 
@@ -123,21 +137,16 @@ def record_effectiveness(
     post_payload = dict(post_metrics)
     post_payload["elapsed_ms"] = round(float(elapsed_ms), 2)
 
-    pre_free = pre_metrics.get("free_pct")
-    post_free = post_metrics.get("free_pct")
-    d_free = (
-        f"{(float(post_free) - float(pre_free)):+.1f}%"
-        if isinstance(pre_free, (int, float)) and isinstance(post_free, (int, float))
-        else "n/a"
-    )
-    d_swap = int(post_metrics.get("swap_used_bytes") or 0) - int(pre_metrics.get("swap_used_bytes") or 0)
-    d_load = round(float(post_metrics.get("cpu_load") or 0.0) - float(pre_metrics.get("cpu_load") or 0.0), 2)
-    d_reclaim = int(post_metrics.get("reclaimable_bytes") or 0) - int(pre_metrics.get("reclaimable_bytes") or 0)
+    def delta(key, spec, unit=""):
+        before, after = pre_metrics.get(key), post_metrics.get(key)
+        if not all(type(v) in (int, float) for v in (before, after)):
+            return "n/a"
+        return format(after - before, spec) + unit
 
     delta_summary = (
-        f"free_pct:{d_free}, swap:{d_swap:+}B, load:{d_load:+.2f}, "
-        f"reclaimable:{d_reclaim:+}B, reclaimed:{format_bytes(bytes_reclaimed)}, "
-        f"elapsed:{post_payload['elapsed_ms']}ms"
+        f"free_pct:{delta('free_pct', '+.1f', '%')}, swap:{delta('swap_used_bytes', '+', 'B')}, "
+        f"load:{delta('cpu_load', '+.2f')}, reclaimable:{delta('reclaimable_bytes', '+', 'B')}, "
+        f"logical removal:{format_bytes(bytes_reclaimed)}, elapsed:{post_payload['elapsed_ms']}ms"
     )
     try:
         cur = conn.execute(
@@ -469,7 +478,12 @@ def run_self_heal(
 
     for rule in rules_to_check:
         rclass = RULE_RISK_CLASS.get(rule, "B")
-        if rclass == "A" and _rule_circuit_open(conn, rule, now):
+        circuit = _rule_circuit_open(conn, rule, now, dry_run=dry_run) if rclass == "A" else False
+        if circuit is None:
+            results.append({"rule": rule, "risk_class": "A", "status": "history_unavailable",
+                            "detail": "Cannot verify cooldown or action history. No action taken."})
+            continue
+        if circuit:
             results.append(
                 {
                     "rule": rule,
@@ -486,10 +500,14 @@ def run_self_heal(
             t0 = time.monotonic()
             res = perform_colima_idle_check(cfg, telemetry["power"], dry_run=dry_run)
             if res["messages"] or res["actions"]:
-                status = "dry_run" if dry_run else "applied"
+                status = ("dry_run" if dry_run else "applied" if res["actions"]
+                          else "unverified" if res["colima"].get("governor_colima_observation") == "unverified"
+                          else "skipped")
                 detail = "; ".join(res["messages"] or res["actions"])
                 results.append({"rule": rule, "risk_class": "A", "status": status, "detail": detail})
                 actions_tags.extend(res["actions"])
+                if status == "unverified":
+                    record_cleanup_event(conn, "self_heal", rule, "stop_colima", status=status, epoch=now)
                 if not dry_run and conn is not None and res["actions"]:
                     el_ms = (time.monotonic() - t0) * 1000.0
                     act = ",".join(res["actions"])
@@ -583,7 +601,7 @@ def run_self_heal(
                     t0 = time.monotonic()
                     qdir = os.path.join(QUARANTINE_DIR, time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)))
                     os.makedirs(qdir, exist_ok=True)
-                    quarantined = 0
+                    quarantined = unverified = 0
                     for b in broken:
                         # Gate-exempt by necessity: crosscheck_removal
                         # rejects symlinks outright, so a broken-link
@@ -613,6 +631,12 @@ def run_self_heal(
                                 pass
                             continue
                         if not _crosscheck_postcheck(b["path"], staged_dest=dest).get("ok"):
+                            unverified += 1
+                            record_cleanup_event(
+                                conn, "self_heal", rule, "quarantine_broken_symlink",
+                                target=b["path"], status="unverified", epoch=now,
+                                detail={"quarantined_at": dest, "original_target": b["target"]},
+                            )
                             continue
                         quarantined += 1
                         if conn is not None:
@@ -627,14 +651,15 @@ def run_self_heal(
                                 epoch=now,
                             )
                     el_ms = (time.monotonic() - t0) * 1000.0
-                    results.append(
-                        {"rule": rule, "risk_class": "A", "status": "applied" if quarantined else "noop", "detail": f"Quarantined {quarantined} broken symlink(s) to {qdir}"}
-                    )
+                    status = ("applied" if quarantined == len(broken) else "partial" if quarantined
+                              else "unverified" if unverified else "skipped")
+                    results.append({"rule": rule, "risk_class": "A", "status": status,
+                                    "detail": f"Verified {quarantined} of {len(broken)} link(s) in {qdir}"})
                     if quarantined:
                         actions_tags.append(f"quarantined_{quarantined}_links")
-                    if conn is not None:
+                    if conn is not None and quarantined:
                         post = capture_effect_metrics(refresh_telemetry=True, cfg=cfg, reclaimable_bytes=0)
-                        if record_effectiveness(conn, rule, f"quarantine_{len(broken)}_links", pre, post, el_ms, bytes_reclaimed=0, epoch=now):
+                        if record_effectiveness(conn, rule, f"quarantine_{quarantined}_links", pre, post, el_ms, bytes_reclaimed=0, epoch=now):
                             effectiveness_records += 1
             else:
                 results.append({"rule": rule, "risk_class": "A", "status": "noop", "detail": "No broken symlinks in ~/.local/bin"})
@@ -688,6 +713,7 @@ def run_self_heal(
             ores = perform_orphan_sweep(cfg, dry_run=not approved)
             if ores["candidates"]:
                 status = ("dry_run" if dry_run else "approval_required" if not approved
+                          else "partial" if ores.get("killed") and ores.get("signaled")
                           else "applied" if ores.get("killed") else "unverified" if ores.get("signaled")
                           else "skipped")
                 detail = "; ".join(ores["messages"] or ores["actions"])
@@ -697,6 +723,8 @@ def run_self_heal(
                     el_ms = (time.monotonic() - t0) * 1000.0
                     act = ",".join(ores["actions"])
                     record_cleanup_event(conn, "self_heal", rule, act, status=status, epoch=now)
+                    if status != "applied":
+                        continue
                     post = capture_effect_metrics(refresh_telemetry=True, cfg=cfg, reclaimable_bytes=0)
                     if record_effectiveness(conn, rule, act, pre, post, el_ms, bytes_reclaimed=0, epoch=now):
                         effectiveness_records += 1
@@ -728,9 +756,15 @@ def run_self_heal(
                 rc_c, _, _ = run_cmd([os.path.join(LOCAL_BIN, "colima"), "status"], timeout=3.0)
                 cres = perform_heavy_cleanup(cfg, colima_running=(rc_c == 0), deep_clean=False, dry_run=dry_run)
                 if cres["messages"] or cres["actions"]:
-                    status = "dry_run" if dry_run else "applied"
-                    detail = (f"Preview: {cres['eligible_bytes_human']} eligible; no files removed" if dry_run
-                              else f"Recorded removal or truncation: {cres['bytes_reclaimed_human']} ({', '.join(cres['actions']) or len(cres['messages'])})")
+                    if dry_run:
+                        status = "dry_run"
+                        detail = f"Preview: {cres['eligible_bytes_human']} eligible; no files removed"
+                    elif cres["actions"]:
+                        status = "applied"
+                        detail = f"Recorded removal or truncation: {cres['bytes_reclaimed_human']} ({', '.join(cres['actions'])})"
+                    else:
+                        status = "skipped"
+                        detail = "No cleanup action verified. " + "; ".join(cres["messages"][:3])
                     results.append({"rule": rule, "risk_class": "A", "status": status, "detail": detail})
                     actions_tags.extend(cres["actions"])
                     if not dry_run and conn is not None and cres["actions"]:
