@@ -21,13 +21,45 @@ class SourceGate(unittest.TestCase):
             self.assertIn("CANDIDATE_SHA: " + verify.CANDIDATE, text)
             for ref in re.findall(r"uses: actions/[^@]+@(\S+)", text):
                 self.assertRegex(ref, "^[a-f0-9]{40}$")
-        firsts = list(range(1, 1001, 50))
+        firsts = [1, 201, 401, 601, 801]
         self.assertEqual([int(s) for s in re.findall(r"first: (\d+)", flow)], firsts)
-        self.assertEqual(verify.BATCH, 50)
+        self.assertEqual(verify.BATCH, 200)
         self.assertEqual(verify.TOTAL, 1000)
-        for index in range(2, 21):
+        for index in range(2, 6):
             self.assertIn(f"source_{index:02d}:\n    needs: source_{index-1:02d}", flow)
-        self.assertIn("evidence:\n    needs: source_20", flow)
+        self.assertIn("evidence:\n    needs: source_05", flow)
+
+        self.assertIn("LAST: ${{ needs.source_05.result }}", flow)
+        self.assertEqual(flow.count("uses: ./.github/workflows/orbit-source-batch.yml"), 5)
+        self.assertIn("Run 200 sequential source rounds", batch)
+        self.assertEqual([i for n in firsts for i in range(n, n + verify.BATCH)],
+                         list(range(1, 1001)))
+
+    def test_full_inventory_and_missing_batch(self):
+        # Exercise the real aggregate boundaries without claiming hosted credit.
+        expected = {"run": "17", "candidate": "offline-only"}
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            for first in (1, 201, 401, 601, 801):
+                folder = root / verify.batch_name(first, "17")
+                folder.mkdir()
+                rows = []
+                for i in range(first, first + 200):
+                    log = folder / f"round-{i:04d}.log"
+                    log.write_text(f"Source round {i} passed\n")
+                    rows.append(dict(number=i, stages=verify.STAGES, suite=verify.SUITE,
+                                     log_sha256=verify.digest(log)))
+                receipt = dict(identity=expected, runner="fixture", arch="arm64",
+                               python="3.12.0", first=first, rounds=rows)
+                (folder / "batch.json").write_text(json.dumps(receipt))
+            result = verify.aggregate(root, expected)
+            self.assertEqual(result["hosted_source_rounds"], 1000)
+            self.assertEqual(len(result["batch_hashes"]), 5)
+            with self.assertRaises(RuntimeError):
+                verify.aggregate(root, dict(expected, run="18"))
+            (root / verify.batch_name(401, "17")).rename(root / "unexpected")
+            with self.assertRaises(RuntimeError):
+                verify.aggregate(root, expected)
 
     def test_receipt_must_have_matching_logs_order_and_inventory(self):
         expected = {"run": "7", "candidate": "offline-only"}

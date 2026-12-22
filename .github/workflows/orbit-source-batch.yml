@@ -13,7 +13,7 @@ permissions:
 jobs:
   verify:
     runs-on: macos-15
-    timeout-minutes: 220
+    timeout-minutes: 260
     env:
       CANDIDATE_SHA: 7139db13fd8e8b015a08bb78031baaca259124dd
       FIRST: ${{ inputs.first }}
@@ -35,7 +35,7 @@ jobs:
           ref: ${{ env.CANDIDATE_SHA }}
           path: candidate
           persist-credentials: false
-      - name: Run 50 sequential source rounds in independent homes
+      - name: Run 200 sequential source rounds in independent homes
         run: python -B gate/.github/source/verify.py batch "$RUNNER_TEMP/orbit-source"
       - name: Retain results including diagnostics on failure
         if: ${{ !cancelled() }}

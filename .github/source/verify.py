@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CANDIDATE = "7139db13fd8e8b015a08bb78031baaca259124dd"
 TREE = "cac0ac4a9053ae2cd163632ff89a14a780ffa59f"
-BATCH = 50
+BATCH = 200
 TOTAL = 1000
 SUITE = dict(tests=822, failures=0, errors=0, skips=0, expected_failures=0,
              unexpected_successes=0, excluded_distribution=23,

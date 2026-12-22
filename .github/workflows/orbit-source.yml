@@ -19,124 +19,34 @@ jobs:
     needs: source_01
     uses: ./.github/workflows/orbit-source-batch.yml
     with:
-      first: 51
+      first: 201
 
   source_03:
     needs: source_02
     uses: ./.github/workflows/orbit-source-batch.yml
     with:
-      first: 101
+      first: 401
 
   source_04:
     needs: source_03
     uses: ./.github/workflows/orbit-source-batch.yml
     with:
-      first: 151
+      first: 601
 
   source_05:
     needs: source_04
     uses: ./.github/workflows/orbit-source-batch.yml
     with:
-      first: 201
-
-  source_06:
-    needs: source_05
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 251
-
-  source_07:
-    needs: source_06
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 301
-
-  source_08:
-    needs: source_07
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 351
-
-  source_09:
-    needs: source_08
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 401
-
-  source_10:
-    needs: source_09
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 451
-
-  source_11:
-    needs: source_10
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 501
-
-  source_12:
-    needs: source_11
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 551
-
-  source_13:
-    needs: source_12
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 601
-
-  source_14:
-    needs: source_13
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 651
-
-  source_15:
-    needs: source_14
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 701
-
-  source_16:
-    needs: source_15
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 751
-
-  source_17:
-    needs: source_16
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
       first: 801
 
-  source_18:
-    needs: source_17
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 851
-
-  source_19:
-    needs: source_18
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 901
-
-  source_20:
-    needs: source_19
-    uses: ./.github/workflows/orbit-source-batch.yml
-    with:
-      first: 951
-
   evidence:
-    needs: source_20
+    needs: source_05
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       CANDIDATE_SHA: 7139db13fd8e8b015a08bb78031baaca259124dd
-      LAST: ${{ needs.source_20.result }}
+      LAST: ${{ needs.source_05.result }}
     steps:
       - name: Reject incomplete runs or partial retries
         run: |
