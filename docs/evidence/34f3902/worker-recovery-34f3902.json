@@ -1,0 +1,12 @@
+{
+  "candidate": "34f3902109555f74bebac27814f0758cfddbf1bf",
+  "at": "2026-12-26T03:06:03.086328+00:00",
+  "changed_worker": true,
+  "recovery_seconds_to_fresh_rate": 1.2739044999980251,
+  "seq_before": 222,
+  "seq_after": 2,
+  "seq_followup": 4,
+  "source_and_database_unchanged": true,
+  "journal_entries_preserved": 2,
+  "scope": "Isolated monitor restart through launchd. Reboot remains a separate check."
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.0 development preview · 26 December 2026
+
+Added one-second live telemetry, adaptive sensor sampling, safer file-use checks and staged rollback. Repairs now require accessible audit history and report unconfirmed outcomes separately. Missing CPU and swap observations stay unavailable. [Source verification](evidence/34f3902/) covers the local preview.
+
 ## v2.5.5 (2026-12-19) round-2 gap closure
 - Dashboard regeneration wired into normal cycle (throttled 900s, atomic, stale/PAUSED labels, emergency stop skips write); screenshots synthetic VM
 - Plugin sandbox real OS confinement: sandbox-exec deny-by-default (network/fork/write), capability manifest, fail-closed if unavailable; SBPL untested on real Mac yet

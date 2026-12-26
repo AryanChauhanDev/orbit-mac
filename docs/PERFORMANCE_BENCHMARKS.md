@@ -1,4 +1,11 @@
 v2.5.1 verification (2026-12-18 20:50 IST Mac): cycle state updated 15:20:56-58Z, history.db 3,469,312B, security_baseline 60,301B, lifecycle 5,199B, intelligence_state 2,031B; battery samples 53%->46% over ~51min active use; cycle interval ~306s; cli import RSS 14.3MB VM measured v2.5.0. Mac idle CPU/RAM/battery-drain/SSD/network per-app still unverified (no shell/entitlements). 7-day evaluation to ~2026-12-25.
+
+## Development preview · 26 December 2026
+
+[Three matched status comparisons](evidence/34f3902/) showed a median paired CPU time increase of 3.87%. Response time fell 3.93% across individual pairs and rose 4.55% in the single reversed-order block. These preliminary results cannot establish a speedup. Sensor scheduling lowered observed monitor CPU from 0.544% to 0.454% of one core in one trial. The target is below 0.1%.
+
+## Historical measurements
+
 # PERFORMANCE BENCHMARKS
 
 Baseline 2026-12-18 19:53 IST: RAM 13.5/16GB, swap 950MB, p=1, disk 340.5G free, battery 80→74% day trend, history.db 3.285MiB, modules 25 files 1,026,041B, VM tests 75/75 in 0.749s, perf_plus import 0.034s RSS +~7MB over bare Python. Mac idle CPU/RAM/battery-drain unverified (no shell). Targets: CPU<0.1%, RAM<25MB, zero bg internet, <0.5pp battery/day — verdict after 7-day data.

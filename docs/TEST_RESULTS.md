@@ -1,3 +1,9 @@
+# Orbit verification
+
+[Source 34f3902](evidence/34f3902/) passed 851 source tests on macOS 27.3.1 arm64 with Python 3.12.16. There were zero failures, errors or skips. The inventory excludes 23 distribution tests.
+
+## Earlier results
+
 v2.5.5 (2026-12-19): 453 pass / 0 fail / 0 skip VM (full suite).
 v2.5.4 + round-2 synthetic hardware-exercise (2026-12-19): 419 pass /
 0 fail / 0 skip in an isolated `git archive` of committed v2.5.4

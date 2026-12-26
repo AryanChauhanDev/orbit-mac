@@ -1,0 +1,10 @@
+Live open file blocked. Clean and mixed batches verified.
+Verified keeper, exact stage, preview, collision refusal, undo and retry. 211138 staged bytes, zero reclaimed.
+7 fixture security checks passed
+8 native telemetry checks passed including a simulated discontinuity
+Verified 8 files, 2 symlinks, 5 syntax checks, permissions, dry run and staging cleanup
+Invalid shell syntax blocked before changes. No service commands allowed.
+Process interruption after first of two renames. Both originals recovered from private staging, retry blocked, later edit preserved.
+before rename: worker exit 77, recovery verified, retry clean
+after rename: worker exit 77, recovery verified, retry clean
+{'allocated': 1048576, 'allocated_delta': 1212416, 'logical': 1048576, 'volume_delta': 1130496}

@@ -1,0 +1,36 @@
+{
+  "identity": {
+    "local_only": true,
+    "candidate": "34f3902109555f74bebac27814f0758cfddbf1bf",
+    "tree": "45dee2f20d415bd730808cd8018d2f49334cdf95"
+  },
+  "first": 1,
+  "runner": "27.3.1",
+  "arch": "arm64",
+  "python": "3.12.16",
+  "rounds": [
+    {
+      "number": 1,
+      "suite": {
+        "inventory": "edc16d1566cf24aceddcc42a54fa78e131c87164fc4e29d8ebac4576fc09dfbf",
+        "tests": 851,
+        "excluded_distribution": 23,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "expected_failures": 0,
+        "unexpected_successes": 0
+      },
+      "stages": [
+        "clean source",
+        "compile",
+        "shell",
+        "plist",
+        "unittest",
+        "live socket",
+        "unchanged source"
+      ],
+      "log_sha256": "9500cfe367fd61c547c3cfabab1c169824a7b36ca4951a68090e4389fd00b591"
+    }
+  ]
+}

@@ -1,4 +1,31 @@
-# ORBIT 2.5.5 — Autonomous, Zero-Sudo macOS Optimization & Telemetry
+# Orbit 3.0.0 · Mac development preview
+
+Orbit monitors CPU, memory, storage, network and power on macOS. Its local console updates each second while visible. A separate background worker adjusts the cost of device probes and records the result.
+
+**Source verification** · [851 tests passed](docs/evidence/34f3902/source-34f3902.json) on Apple Silicon · [Measurements and limitations](docs/evidence/34f3902/) · [Change log](docs/CHANGELOG.md)
+
+![Orbit showing live CPU, memory pressure, disk activity and GPU utilization](docs/evidence/34f3902/Orbit-34f3902-live.png)
+
+[Light dashboard](docs/evidence/34f3902/Orbit-34f3902-light.png) · [Compact layout](docs/evidence/34f3902/Orbit-34f3902-compact.png) · [Audit and effectiveness panel](docs/evidence/34f3902/audit.png)
+
+These screenshots show the isolated development instance on macOS 27.3.1. Its scheduled installation is unverified. Empty history and unavailable sensors are shown as observed.
+
+## What changed
+
+- **[Live monitoring](docs/LIVE_MONITOR.md)** shows fresh readings, distinguishes estimates and clears stale results. Supported GPUs report utilization in Live Activity.
+- **[Repair safeguards](docs/FEATURE_AND_CLI_REFERENCE.md)** check cooldown and audit history before Class A actions. Partial or unconfirmed outcomes remain visible.
+- **[Rollback](docs/BACKUP_ROLLBACK_AND_PLUGINS.md)** checks the snapshot before replacement and keeps originals available for recovery. Conflicting later edits block automatic retries.
+- **Storage** checks file use, keeps a verified original and distinguishes reversible staging from reclaimed space.
+
+## Verify this branch
+
+Run `tools/verification/check-source.sh` with Python 3.12 on macOS. See the [test record](docs/evidence/34f3902/) for scope and exclusions. The worker still exceeded its CPU target. Performance testing is in progress.
+
+This branch is a development snapshot. The following release documentation describes an earlier version. Its packaging, installation and performance claims do not certify this preview.
+
+---
+
+## Legacy documentation · Orbit 2.5.5
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon%20%26%20Intel-000000?logo=apple)](https://www.apple.com/macos/)
 [![Python](https://img.shields.io/badge/Python-3.9%E2%80%933.14%20(stdlib%20only)-3776AB?logo=python&logoColor=white)](https://www.python.org/)

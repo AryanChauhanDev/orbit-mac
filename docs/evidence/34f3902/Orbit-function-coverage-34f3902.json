@@ -1,0 +1,756 @@
+{
+  "candidate": "34f3902109555f74bebac27814f0758cfddbf1bf",
+  "scope": "Local CPython 3.12 in-process function entry during the source suite. Child processes are excluded. Entry does not prove a branch executed or an action was safe.",
+  "suite": {
+    "inventory": "edc16d1566cf24aceddcc42a54fa78e131c87164fc4e29d8ebac4576fc09dfbf",
+    "tests": 851,
+    "excluded_distribution": 23,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "expected_failures": 0,
+    "unexpected_successes": 0
+  },
+  "modules": {
+    "src/orbit_ui/server.py": {
+      "total": 31,
+      "entered": 31,
+      "unobserved": [],
+      "selected_side_effects": {
+        "set_emergency_pause": {
+          "calls": [
+            "os.unlink"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/__init__.py": {
+      "total": 0,
+      "entered": 0,
+      "unobserved": [],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/__main__.py": {
+      "total": 0,
+      "entered": 0,
+      "unobserved": [],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/approvals.py": {
+      "total": 10,
+      "entered": 6,
+      "unobserved": [
+        "_ro_query",
+        "_iter_param_strings",
+        "list_approvals",
+        "mark_approval_executed"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/apps_compat.py": {
+      "total": 9,
+      "entered": 1,
+      "unobserved": [
+        "_parse_macho_archs",
+        "_scan_app_bundles",
+        "_read_bundle_info",
+        "_collect_mdls_last_used",
+        "_collect_rosetta_status",
+        "_collect_sp_applications",
+        "collect_applications",
+        "collect_compatibility"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/backup.py": {
+      "total": 17,
+      "entered": 12,
+      "unobserved": [
+        "_collect_backup_targets",
+        "verify_backup_snapshot",
+        "register_backup_in_db",
+        "_collect_tmutil_status",
+        "collect_backups_overview"
+      ],
+      "selected_side_effects": {
+        "create_backup": {
+          "calls": [
+            "_gated_remove"
+          ],
+          "entered": true
+        },
+        "rollback_backup": {
+          "calls": [
+            "os.chmod",
+            "os.replace",
+            "os.unlink"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/cleanup_policy.py": {
+      "total": 12,
+      "entered": 12,
+      "unobserved": [],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/cli.py": {
+      "total": 43,
+      "entered": 36,
+      "unobserved": [
+        "print_help",
+        "_fetch_history_payload",
+        "_print_status_text",
+        "_serve_snapshot",
+        "_serve_history",
+        "_serve_copilot",
+        "_serve_what_if"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/copilot.py": {
+      "total": 17,
+      "entered": 1,
+      "unobserved": [
+        "_ro_query",
+        "_quick_live_fallback",
+        "_ev",
+        "_latest_db_row",
+        "_top_processes_from_db",
+        "_answer_slowness",
+        "_answer_ram",
+        "_answer_top_resources",
+        "_answer_docker",
+        "_answer_disk_recoverable",
+        "_answer_health",
+        "_answer_changes",
+        "_answer_optimize",
+        "_answer_crashes",
+        "_answer_backups",
+        "answer_question"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/core.py": {
+      "total": 28,
+      "entered": 24,
+      "unobserved": [
+        "ensure_run_dir",
+        "read_epoch",
+        "format_kb",
+        "is_launched_by_launchd"
+      ],
+      "selected_side_effects": {
+        "ensure_run_dir": {
+          "calls": [
+            "os.chmod"
+          ],
+          "entered": false
+        },
+        "atomic_write_text": {
+          "calls": [
+            "os.chmod",
+            "os.replace",
+            "os.unlink"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/cpu_output.py": {
+      "total": 4,
+      "entered": 4,
+      "unobserved": [],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/dashboard.py": {
+      "total": 45,
+      "entered": 30,
+      "unobserved": [
+        "_use_color",
+        "_c",
+        "_bar",
+        "_score_color",
+        "render_tui",
+        "write_gui_dashboard",
+        "serve_dashboard",
+        "_get_snap",
+        "_shutdown_monitor",
+        "_sig_handler",
+        "log_message",
+        "_valid_host",
+        "_send_bytes",
+        "do_GET",
+        "_reject"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/dev_env.py": {
+      "total": 22,
+      "entered": 6,
+      "unobserved": [
+        "get_launchagent_status",
+        "_pid_lstart",
+        "_is_watcher_alive",
+        "_colima_has_live_artifacts",
+        "_acquire_colima_lock",
+        "_release_colima_lock",
+        "probe_postgres_fast",
+        "_parse_json_lines",
+        "_read_colima_yaml",
+        "collect_docker_status",
+        "collect_postgres_status",
+        "probe_services",
+        "_find_all_which",
+        "audit_developer_env",
+        "run_doctor",
+        "add"
+      ],
+      "selected_side_effects": {
+        "_is_watcher_alive": {
+          "calls": [
+            "os.kill"
+          ],
+          "entered": false
+        },
+        "_unlink_own_artifact": {
+          "calls": [
+            "os.unlink"
+          ],
+          "entered": true
+        },
+        "has_active_docker_cmds": {
+          "calls": [
+            "os.kill"
+          ],
+          "entered": true
+        },
+        "_colima_has_live_artifacts": {
+          "calls": [
+            "os.kill"
+          ],
+          "entered": false
+        },
+        "perform_colima_idle_check": {
+          "calls": [
+            "os.kill"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/duplicate_evidence.py": {
+      "total": 8,
+      "entered": 8,
+      "unobserved": [],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/governor.py": {
+      "total": 37,
+      "entered": 33,
+      "unobserved": [
+        "list_profiles",
+        "_read_runtime_conf",
+        "switch_policy_allowed",
+        "get_m3_governor_snapshot"
+      ],
+      "selected_side_effects": {
+        "_undo_runtime_if_same": {
+          "calls": [
+            "os.unlink"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/hardening.py": {
+      "total": 28,
+      "entered": 20,
+      "unobserved": [
+        "verify_sha256",
+        "_ed_add",
+        "_ed_mul",
+        "ed25519_verify",
+        "verify_release",
+        "_manifest_signature_ok",
+        "verify_payload",
+        "run_benchmark"
+      ],
+      "selected_side_effects": {
+        "journal_complete": {
+          "calls": [
+            "os.remove"
+          ],
+          "entered": true
+        },
+        "_write_json": {
+          "calls": [
+            "os.replace"
+          ],
+          "entered": true
+        },
+        "quarantine_file": {
+          "calls": [
+            "os.chmod"
+          ],
+          "entered": true
+        },
+        "quarantine_restore": {
+          "calls": [
+            "os.chmod"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/hardware_env.py": {
+      "total": 15,
+      "entered": 7,
+      "unobserved": [
+        "_fetch_hardware_sp",
+        "collect_display_info",
+        "_collect_disk0_smart",
+        "collect_peripherals_info",
+        "_parse_pmset_sched",
+        "_parse_pmset_assertions",
+        "collect_sleep_wake_info",
+        "collect_boot_info"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/incidents.py": {
+      "total": 12,
+      "entered": 1,
+      "unobserved": [
+        "_ro_query",
+        "_append_timeline_safe",
+        "_parse_text_diag_report",
+        "_scan_diagnostic_reports",
+        "_analyze_boot_anomalies",
+        "collect_incidents",
+        "list_alerts",
+        "ack_alert",
+        "resolve_alert",
+        "_evaluate_alert_rules",
+        "sync_incidents_and_alerts"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/intelligence.py": {
+      "total": 36,
+      "entered": 35,
+      "unobserved": [
+        "culprit_notification"
+      ],
+      "selected_side_effects": {
+        "append_lifecycle": {
+          "calls": [
+            "os.replace"
+          ],
+          "entered": true
+        },
+        "intelligence_cycle": {
+          "calls": [
+            "os.replace"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/live.py": {
+      "total": 14,
+      "entered": 7,
+      "unobserved": [
+        "network",
+        "sysctl",
+        "memory",
+        "loop",
+        "main",
+        "__init__",
+        "sample"
+      ],
+      "selected_side_effects": {
+        "save_history": {
+          "calls": [
+            "os.replace",
+            "os.unlink"
+          ],
+          "entered": true
+        },
+        "main": {
+          "calls": [
+            "SOCKET.unlink"
+          ],
+          "entered": false
+        }
+      }
+    },
+    "src/sys_optimizer/live_devices.py": {
+      "total": 6,
+      "entered": 1,
+      "unobserved": [
+        "registry",
+        "__init__",
+        "read",
+        "rows",
+        "bind"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/mach.py": {
+      "total": 7,
+      "entered": 0,
+      "unobserved": [
+        "_get_libsystem",
+        "get_mach_timebase",
+        "host_port",
+        "get_host_cpu_ticks",
+        "get_per_core_cpu_ticks",
+        "get_proc_rusage",
+        "get_nsprocessinfo_state"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/network.py": {
+      "total": 34,
+      "entered": 30,
+      "unobserved": [
+        "_probe_gateway_once",
+        "diagnose_network_and_dns",
+        "_flush",
+        "_probe_cand"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/perf_plus.py": {
+      "total": 163,
+      "entered": 151,
+      "unobserved": [
+        "dir_size_bytes",
+        "_cache_directory_open",
+        "measure_dns_ms",
+        "_run",
+        "_default_quit_runner",
+        "image_dhash",
+        "image_gray",
+        "image_dimensions",
+        "_default_kill",
+        "_sec_process_alive",
+        "dup_restore_cycle",
+        "walk_error"
+      ],
+      "selected_side_effects": {
+        "scan_dev_caches": {
+          "calls": [
+            "dirnames.remove"
+          ],
+          "entered": true
+        },
+        "_write_cache_undo": {
+          "calls": [
+            "os.replace",
+            "os.unlink"
+          ],
+          "entered": true
+        },
+        "apply_dev_cache_manifest": {
+          "calls": [
+            "os.rename"
+          ],
+          "entered": true
+        },
+        "watchdog_check": {
+          "calls": [
+            "os.replace"
+          ],
+          "entered": true
+        },
+        "rotate_log": {
+          "calls": [
+            "os.remove",
+            "os.replace"
+          ],
+          "entered": true
+        },
+        "auto_clean_cycle": {
+          "calls": [
+            "os.replace"
+          ],
+          "entered": true
+        },
+        "_save_state": {
+          "calls": [
+            "os.replace"
+          ],
+          "entered": true
+        },
+        "image_dhash": {
+          "calls": [
+            "os.remove"
+          ],
+          "entered": false
+        },
+        "image_gray": {
+          "calls": [
+            "os.remove"
+          ],
+          "entered": false
+        },
+        "_create_dup_intent": {
+          "calls": [
+            "os.unlink"
+          ],
+          "entered": true
+        },
+        "_retire_dup_marker": {
+          "calls": [
+            "os.unlink"
+          ],
+          "entered": true
+        },
+        "_bound_dup_rename": {
+          "calls": [
+            "_rename_dup_restore_exclusive"
+          ],
+          "entered": true
+        },
+        "recover_pending_dup_stage": {
+          "calls": [
+            "_bound_dup_rename"
+          ],
+          "entered": true
+        },
+        "_stage_exact_candidates": {
+          "calls": [
+            "_bound_dup_rename"
+          ],
+          "entered": true
+        },
+        "_default_kill": {
+          "calls": [
+            "os.kill"
+          ],
+          "entered": false
+        },
+        "_sec_process_alive": {
+          "calls": [
+            "os.kill"
+          ],
+          "entered": false
+        },
+        "security_guard_cycle": {
+          "calls": [
+            "_trash_move",
+            "kill"
+          ],
+          "entered": true
+        },
+        "_rename_dup_restore_exclusive": {
+          "calls": [
+            "rename"
+          ],
+          "entered": true
+        },
+        "restore_selected_dup_batch": {
+          "calls": [
+            "_bound_dup_rename"
+          ],
+          "entered": true
+        },
+        "restore_dup_manifest": {
+          "calls": [
+            "_rename_dup_restore_exclusive"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/plugins.py": {
+      "total": 17,
+      "entered": 16,
+      "unobserved": [
+        "_sha256_file"
+      ],
+      "selected_side_effects": {
+        "_kill_proc_group": {
+          "calls": [
+            "os.killpg",
+            "proc.kill"
+          ],
+          "entered": true
+        },
+        "_run_isolated_script": {
+          "calls": [
+            "os.chmod",
+            "shutil.rmtree"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/power.py": {
+      "total": 16,
+      "entered": 16,
+      "unobserved": [],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/predict.py": {
+      "total": 8,
+      "entered": 4,
+      "unobserved": [
+        "_ols_regression",
+        "compute_health_score",
+        "compute_predictions",
+        "collect_forecast"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/resources.py": {
+      "total": 28,
+      "entered": 26,
+      "unobserved": [
+        "perform_pressure_alert",
+        "_send_macos_notification"
+      ],
+      "selected_side_effects": {
+        "perform_orphan_sweep": {
+          "calls": [
+            "os.kill"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/security.py": {
+      "total": 12,
+      "entered": 0,
+      "unobserved": [
+        "_split_netstat_addr",
+        "collect_network_listeners",
+        "collect_persistence",
+        "collect_posture",
+        "_monitored_integrity_paths",
+        "_sha256_file",
+        "audit_permissions",
+        "audit_security",
+        "accept_security_baseline",
+        "_collect_outbound_flows",
+        "_check_symlink_target",
+        "collect_privacy_posture"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/self_heal.py": {
+      "total": 10,
+      "entered": 8,
+      "unobserved": [
+        "_execute_launchagent_reload",
+        "_queue_class_b_proposal"
+      ],
+      "selected_side_effects": {
+        "execute_approved_proposal": {
+          "calls": [
+            "_gated_remove"
+          ],
+          "entered": true
+        },
+        "run_self_heal": {
+          "calls": [
+            "_gated_remove",
+            "os.unlink"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/similarity.py": {
+      "total": 15,
+      "entered": 15,
+      "unobserved": [],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/storage.py": {
+      "total": 35,
+      "entered": 24,
+      "unobserved": [
+        "_scan_children_breakdown",
+        "get_apfs_snapshots",
+        "_collect_ecosystem_caches",
+        "collect_cache_sizes",
+        "_partial_blake2b",
+        "_full_sha256",
+        "_is_dupes_root_blocked",
+        "find_duplicates",
+        "get_dev_cache_allowlist_specs",
+        "preview_dev_cache_housekeeping",
+        "to_kb"
+      ],
+      "selected_side_effects": {
+        "_gated_remove": {
+          "calls": [
+            "os.unlink",
+            "shutil.rmtree"
+          ],
+          "entered": true
+        },
+        "_perform_heavy_cleanup": {
+          "calls": [
+            "_gated_remove",
+            "_gated_tool_prune"
+          ],
+          "entered": true
+        },
+        "_rotate_owned_log": {
+          "calls": [
+            "f.truncate"
+          ],
+          "entered": true
+        },
+        "_run_autonomous_housekeeping": {
+          "calls": [
+            "_gated_remove"
+          ],
+          "entered": true
+        }
+      }
+    },
+    "src/sys_optimizer/telemetry.py": {
+      "total": 9,
+      "entered": 7,
+      "unobserved": [
+        "_collect_vm_stat",
+        "collect_disk_io"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/timeline.py": {
+      "total": 6,
+      "entered": 1,
+      "unobserved": [
+        "_ro_query",
+        "record_timeline_event",
+        "_parse_last_boot_epoch",
+        "_collect_boot_timeline_events",
+        "collect_timeline"
+      ],
+      "selected_side_effects": {}
+    },
+    "src/sys_optimizer/twin.py": {
+      "total": 10,
+      "entered": 2,
+      "unobserved": [
+        "_ro_query",
+        "_extract_metric_series",
+        "update_twin_baselines",
+        "_current_state_from_inputs",
+        "_build_dependency_graph",
+        "collect_twin",
+        "_parse_custom_deltas",
+        "simulate_what_if"
+      ],
+      "selected_side_effects": {}
+    }
+  }
+}

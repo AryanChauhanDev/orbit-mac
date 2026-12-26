@@ -1,5 +1,11 @@
 # ORBIT Known Limitations (macOS Apple Silicon Non-Root)
 
+## Development preview · 34f3902
+
+Worker CPU exceeds the 0.1% target. Sustained battery impact, natural reboot recovery and system-wide improvements remain open. A hard interruption during a multi-file restore can require manual reconciliation. Temperature and some process counters are unavailable. Light-mode toolbar contrast needs further review. [Verification evidence](evidence/34f3902/)
+
+## Earlier observations
+
 Observed on Apple M3 (`RELEASE_ARM64_T8122`, macOS `27.2.1` build `26B131`, Python `3.9.6`) running strictly in unprivileged user-space without `sudo` or Full Disk Access (FDA):
 
 1. **Wi-Fi SSID / BSSID / NetworkID Redacted (`<redacted>`)**:
