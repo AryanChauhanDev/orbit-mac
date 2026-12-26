@@ -1,6 +1,7 @@
 """Allowlisted, cooldown-guarded, reversible self-healing engine with Class A/B/C policy and effectiveness tracking."""
 
 import json
+import math
 import os
 import shutil
 import sqlite3
@@ -111,12 +112,20 @@ def capture_effect_metrics(
     else:
         reclaim_b = int(reclaimable_bytes)
 
+    def observed(value, acquired=True):
+        if acquired is True and type(value) in (float, int) and math.isfinite(value) and value >= 0:
+            return value
+        return None
+
+    free = observed(mem.get("free_pct"))
+    pressure = observed(mem.get("vm_pressure_level"))
+    load = observed(cpu.get("load_1m"), cpu.get("load_avg_acquired", True))
     return {
-        "free_pct": mem.get("free_pct"),
-        "vm_pressure": mem.get("vm_pressure_level"),
-        "swap_used_bytes": mem.get("swap_used_bytes"),
-        "cpu_load": round(float(cpu["load_1m"]), 3) if cpu.get("load_1m") is not None else None,
-        "reclaimable_bytes": reclaim_b,
+        "free_pct": free if free is not None and free <= 100 else None,
+        "vm_pressure": pressure if pressure in (1, 2, 4) else None,
+        "swap_used_bytes": observed(mem.get("swap_used_bytes"), mem.get("swap_used_acquired", True)),
+        "cpu_load": round(load, 3) if load is not None else None,
+        "reclaimable_bytes": observed(reclaim_b),
     }
 
 

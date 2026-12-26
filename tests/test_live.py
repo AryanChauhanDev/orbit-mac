@@ -136,3 +136,15 @@ class LiveTests(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]/"src"))
         self.assertEqual(subprocess.check_output([sys.executable, "-B", "-c", code],
                                                 text=True, env=env).strip(), "False False")
+
+    def test_zero_gpu_reading_is_valid_and_snapshot_is_separate(self):
+        from sys_optimizer import dashboard, live_devices
+        with patch.object(live_devices, "registry") as registry:
+            registry.return_value.rows.side_effect = [[{"gpu": 0}], [], []]
+            self.assertEqual(live_devices.sample()["gpu"], 0)
+        snapshot = dashboard.build_health_summary({})["gpu_utilisation"]
+        self.assertEqual(snapshot["kind"], "unavailable")
+        self.assertIn("snapshot", snapshot["reason"])
+        page = (Path(server.__file__).parent / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("no public macOS API without entitlements", page)
+        self.assertIn('fmt(s.gpu,"%")', page)

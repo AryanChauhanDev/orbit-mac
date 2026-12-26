@@ -481,7 +481,6 @@ function renderAdaptive(s) {
   html += top.length
     ? top.map(p => kvRow(p.name, `${esc(p.phys_footprint_mb != null ? Math.round(p.phys_footprint_mb) : "—")} MiB • ${esc(p.cpu_pct != null ? p.cpu_pct : "—")}% CPU`)).join("")
     : `<div class="sub">unavailable — ${esc(procs.reason || "no process rows")}</div>`;
-  html += kvRow("GPU utilisation", `unavailable — no public macOS API without entitlements ${kindTag("unavailable")}`);
   html += kvRow("Per-app bandwidth", `unavailable — needs NetworkExtension entitlement ${kindTag("unavailable")}`);
   main.innerHTML = html;
 
@@ -1021,8 +1020,8 @@ document.addEventListener("keydown", ev => {
     if(!r.available || !Number.isFinite(age) || age<0 || age>3) throw Error("stale");
     el("live-content").hidden=false;
     el("live-time").textContent=new Date(r.at*1000).toLocaleTimeString()+" · "+age.toFixed(1)+" s ago";
-    if(last===r.at) return;
     for(const {key,unit,scale,value,chart,points} of series){
+      if(last===r.at) continue;
       if(r.gap || r.at-last>3 || r.at<last) points.length=0;
       points.push(r[key]); if(points.length>60) points.shift();
       value.textContent=fmt(r[key],unit,scale);
@@ -1072,13 +1071,18 @@ document.addEventListener("keydown", ev => {
     try{
       const reply=await fetch("/api/live",{headers:{"X-Orbit-Token":ORBIT_TOKEN},signal:controller.signal});
       if(!reply.ok) throw Error("offline");
-      render(await reply.json());
+      const sample=await reply.json();
+      if(!document.hidden) render(sample);
     }catch{
       el("live-content").hidden=true;
       el("live-time").textContent="Unavailable · no fresh sample";
     }finally{clearTimeout(timeout);pending=false;}
   }
-  document.addEventListener("visibilitychange",update);
+  document.addEventListener("visibilitychange",()=>{
+    el("live-content").hidden=true;
+    el("live-time").textContent="Waiting for monitor";
+    update();
+  });
   update(); setInterval(update,1000);
 })();
 

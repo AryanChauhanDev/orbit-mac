@@ -15,9 +15,12 @@ from sys_optimizer.mach import (
 )
 
 
+_SWAP_SIZE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?)\s*$", re.I)
+
+
 def _parse_size_to_bytes(token: str) -> int:
     """Convert vm.swapusage tokens like '256.00M' or '1.50G' to integer bytes."""
-    m = re.match(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?)\s*$", token or "", re.I)
+    m = _SWAP_SIZE.match(token or "")
     if not m:
         return 0
     val = float(m.group(1))
@@ -103,6 +106,7 @@ def _collect_sysctl() -> Dict[str, Any]:
         "swap_used": swap_used,
         "swap_total_bytes": _parse_size_to_bytes(swap_total),
         "swap_used_bytes": _parse_size_to_bytes(swap_used),
+        "swap_used_acquired": bool(clean and m_su and _SWAP_SIZE.fullmatch(swap_used)),
         "mem_bytes": mem_bytes,
         "mem_gib": round(mem_bytes / (1024**3), 1) if mem_bytes else 0.0,
         "hw_ncpu": hw_ncpu,
@@ -572,6 +576,7 @@ def collect_fast_telemetry(cfg: Dict[str, int], ro_conn=None) -> Dict[str, Any]:
             "swap_used": sys_m["swap_used"],
             "swap_total": sys_m["swap_total"],
             "swap_used_bytes": sys_m["swap_used_bytes"],
+            "swap_used_acquired": sys_m.get("swap_used_acquired") is True,
             "swap_total_bytes": sys_m["swap_total_bytes"],
             "vm_stat": vm_m,
         },

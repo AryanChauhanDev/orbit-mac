@@ -298,9 +298,7 @@ def _safe_json_for_script(obj: Any) -> str:
 # Pure builders over data passed in (snapshot / history / state dicts).
 # Real data only: every value is labelled observed / estimated /
 # unavailable, and missing inputs stay unavailable instead of being
-# filled with plausible-looking numbers. GPU utilisation and per-app
-# bandwidth have no public macOS API without entitlements, so they are
-# reported unavailable with the reason, never estimated.
+# filled with plausible-looking numbers. GPU readings belong to the live stream.
 
 def labelled(value: Any, kind: str = "observed",
              reason: Optional[str] = None) -> Dict[str, Any]:
@@ -356,7 +354,7 @@ def build_health_summary(snapshot: Optional[Dict[str, Any]]) -> Dict[str, Any]:
                 if isinstance(a, dict) and a.get("status") == "open")
             if snap.get("alerts") is not None else None),
         "gpu_utilisation": labelled(
-            None, reason="no public macOS API without entitlements"),
+            None, reason="GPU is sampled separately in Live activity on supported Macs, outside this snapshot"),
         "per_app_bandwidth": labelled(
             None, reason="needs NetworkExtension entitlement"),
     }

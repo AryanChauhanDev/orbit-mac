@@ -924,7 +924,6 @@ def adaptive_snapshot(signals: Optional[Dict[str, Any]] = None,
             "baselines": baselines, "deviations": deviations,
             "thresholds": thresholds, "predictions": predictions,
             "unavailable": {
-                "gpu_utilisation": "no public macOS API without "
-                                   "entitlements; not estimated",
+                "gpu_utilisation": "GPU is outside this adaptive snapshot",
                 "per_app_bandwidth": "needs NetworkExtension "
                                      "entitlement; not estimated"}}

@@ -141,3 +141,22 @@ class HealEvidence(unittest.TestCase):
         r, action = self.cleanup_attempt()
         action.assert_not_called()
         self.assertEqual(r["results"][0]["status"], "history_unavailable")
+
+    def test_legacy_fallbacks_are_not_observations(self):
+        effect = heal.capture_effect_metrics({
+            "memory": {"swap_used_bytes": 0, "swap_used_acquired": False,
+                       "free_pct": -1, "vm_pressure_level": -1},
+            "cpu": {"load_1m": 0.0, "load_avg_acquired": False},
+        }, 0)
+        for key in ("swap_used_bytes", "free_pct", "vm_pressure", "cpu_load"):
+            self.assertIsNone(effect[key])
+
+    def test_swap_zero_requires_real_counter(self):
+        from sys_optimizer import telemetry
+        for line, valid in (("total = 128M used = 0.00M free = 128M", True),
+                            ("total = 128M used = unknown", False), ("", False)):
+            output = "\n".join(["boot", line, "1024", "8", "4", "4", "{ 1 2 3 }", "44", "1"])
+            with patch.object(telemetry, "run_cmd", return_value=(0, output, "")):
+                sample = telemetry._collect_sysctl()
+            self.assertEqual(sample["swap_used_bytes"], 0)
+            self.assertIs(sample["swap_used_acquired"], valid)
